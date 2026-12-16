@@ -128,6 +128,7 @@ async function vaultPanel(run=null){
   modal('Obsidian · '+(space?.name||'个人工作区'))
   dialog.classList.add('wide')
   const line=el('div','row'),path=el('input')
+  path.disabled=true
   path.placeholder='本机知识库的文件夹路径（含 .obsidian）'
   line.append(path);panel.append(line)
   const {root}=await api('vault?project='+project)

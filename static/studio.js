@@ -27,7 +27,7 @@ function markdown(text){
   return box
 }
 function toggleInspector(){
-  document.body.classList.toggle(matchMedia('(min-width:1200px)').matches?'folded':'peek')
+  document.body.classList.toggle('peek')
 }
 function meter(label,value,max,caption,warning=false){
   const root=el('div','meter'+(warning?' alert':'')),row=el('div','row'),bar=el('progress')

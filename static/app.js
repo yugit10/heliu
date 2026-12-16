@@ -127,11 +127,13 @@ function showBoard(){
   }
   if(route)tip=route.group+'任务 · 已发起 '+route.attempts.length+' / '+route.total+' 次调用 · 点击步骤查看详情'
   inspector()
+  $('#planSummary').textContent=!$('#goal').value.trim()?'输入后预估用量':preview?.error||(preview?.routing?'计划 '+n+' 步 · 最多 '+preview.routing.total+' 次'+($('#important').checked?' · 重要审阅':''):'正在预估…')
   legend.replaceChildren(icon('cursor'),el('span','',tip))
 }
 function render(){
   const r=current, demo=r?.id==='example'
-  $('#page').textContent=r?(demo?'协作示例':'任务详情'):'新建任务'
+  document.body.dataset.stage=!r?'new':r.status==='done'?'complete':'active'
+  $('#page').textContent=r?(demo?'协作示例':r.status==='done'?'最终成果':'执行动态'):'新建任务'
   $('#compose').hidden=!!r
   $('#overview').hidden=!r
   $('#result').hidden=!r
@@ -150,6 +152,7 @@ function render(){
   $('#overview').replaceChildren(head,el('p','goal',r.goal))
   taskExtras(r,head)
   if(events)$('#overview').append(events)
+  if(r.status==='done')collapseDetails(r,head)
   if(r.references?.length)$('#overview').append(localButton('查看已引用的 '+r.references.length+' 条记忆',()=>showReferences(r.references,true)))
   if(r.memoryWarning)$('#overview').append(el('p','error',r.memoryWarning))
   if(r.project)$('#overview').append(el('p','hint',contextSummary(r)))
@@ -165,7 +168,7 @@ function render(){
       info.append(line)
     }
     if(r.notice)info.append(el('span','',r.notice))
-    $('#overview').append(info)
+    ($('#detailsBody')||$('#overview')).append(info)
   }
   const result=$('#result')
   result.replaceChildren()
@@ -230,7 +233,7 @@ function settingsPage(id){
     if(key===id)link.setAttribute('aria-current','page')
     nav.append(link)
   }
-  nav.append(el('small','','合流　v1.1.2'))
+  nav.append(el('small','','合流　v1.2.0'))
   panel.append(el('h2','subtitle',pages[id][0]))
 }
 function privacy(){
@@ -415,6 +418,8 @@ function download(){
 }
 function navigate(r){
   serial++
+  $('#workflow').open=false
+  document.body.classList.remove('peek')
   dialog.close()
   current=r
   if(!r)syncPlan()
@@ -456,6 +461,7 @@ async function confirmStart(trial=false){
   }
   learningExplanation(routing)
   if(obj.accept)panel.append(el('p','hint','验收条件　'+obj.accept))
+  if(obj.important)panel.append(el('p','thread-note','已选择重要审阅，可能使用预留额度。'))
   if(routing.total===1)panel.append(el('p','thread-note','省额度模式 · 仅一次调用，不自动替补。'))
   if(routing.shape==='full'){
     const spare=Math.max(0,Math.min(routing.total,Object.values(routing.allowed).reduce((n,v)=>n+v,0))-6)
@@ -466,9 +472,11 @@ async function confirmStart(trial=false){
 }
 async function act(b){
   const action=b.dataset.act
-  if(b.dataset.template){$('#goal').value=templates[+b.dataset.template];await syncPlan();$('#goal').focus();return}
+  if(b.dataset.template){dialog.close();navigate(null);$('#goal').value=templates[+b.dataset.template];await syncPlan();$('#goal').focus();return}
   if(action!=='menu')document.body.classList.remove('expanded')
   switch(action){
+    case 'sources':sourceMenu();break
+    case 'samples':sampleMenu();break
     case 'inspector':toggleInspector();break
     case 'trends':await stats('7');break
     case 'stats':await stats();break
@@ -567,7 +575,7 @@ async function refresh(){
     }
   }
   if($('#events')&&current?.routing&&current.status==='running')fillEvents($('#events'),current)
-  $('#connection').textContent='服务在线'
+  $('#connection').classList.remove('offline');$('#connection').textContent='服务在线'
 }
 const quotas={}, qVersion={},pendingQueries=new Set()
 let nextQuota={deepseek:0,codex:0,agy:0}
@@ -651,6 +659,6 @@ async function init(){
   render()
   await refresh()
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)updateQuotas()})
-  setInterval(()=>{if(!busy)refresh().catch(()=>$('#connection').textContent='连接中断')},2000)
+  setInterval(()=>{if(!busy)refresh().catch(()=>{$('#connection').classList.add('offline');$('#connection').textContent='连接中断'})},2000)
 }
 init().catch(()=>notify('服务连接失败，请检查本地服务并刷新'))

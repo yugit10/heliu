@@ -8,6 +8,8 @@
 <link rel="stylesheet" href="/render/github.min.css">
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/studio.css">
+<link rel="stylesheet" href="/static/shell.css">
+<script src="/static/shell.js" defer></script>
 <script src="/render/markdown-it.min.js" defer></script>
 <script src="/render/katex.min.js" defer></script>
 <script src="/render/auto-render.min.js" defer></script>
@@ -26,12 +28,8 @@
   <div class="project-picker"><select id="projectPick" aria-label="切换项目"><option value="">个人工作区</option></select><button data-act="space" class="icon" data-icon="plus" title="新建项目" aria-label="新建项目"></button></div>
   <button class="primary add" data-act="new" data-icon="plus">新建任务</button>
   <nav>
-    <button data-act="library" data-icon="file">项目资料与记忆</button>
-    <button data-act="memories" data-icon="book">记忆中心</button>
-    <button data-act="vault" data-icon="book">Obsidian 笔记</button>
+    <button data-act="sources" data-icon="file">资料与记忆</button>
     <button data-act="inbox" data-icon="clock">待处理<span id="inboxCount">0</span></button>
-    <button data-act="stats" data-icon="chart">用量与质量</button>
-    <button data-act="example" data-icon="book">协作示例</button>
   </nav>
   <div class="history-label">任务记录<button aria-label="搜索记录" class="icon" data-act="search" data-icon="search"></button></div>
   <input type="search" id="search" placeholder="搜索任务" hidden aria-label="搜索任务">
@@ -42,7 +40,7 @@
 <button id="shade" data-act="menu" aria-label="关闭侧栏"></button>
 <main>
   <header><button class="icon" data-icon="panel" aria-label="切换侧栏" data-act="menu"></button>
-    <span>协作台</span><i data-icon="right"></i><b id="page">新建任务</b>
+    <b id="page">新建任务</b>
     <div class="spacer"></div>
     <div class="quotas" aria-label="账户剩余额度">
       <button data-act="quotaDetail" data-id="codex"><b>Codex</b><span id="q-codex">查询中</span></button>
@@ -55,30 +53,30 @@
     <button data-act="settings" data-icon="gear" class="icon top-settings" aria-label="应用设置"></button></header>
   <div id="desk"><div class="content">
     <section id="compose">
-      <h1>今天，想让团队完成什么？</h1>
+      <h1>今天要完成什么？</h1>
       <div class="composer">
         <textarea id="goal" rows="3" maxlength="12000" aria-label="任务目标" placeholder="描述你的目标、背景和交付要求，团队将自动分工、交叉审阅并汇总结果…"></textarea>
         <details class="acceptBox"><summary>验收条件 · 可选</summary><textarea rows="2" id="accept" maxlength="800" placeholder="例如总时长必须为 90 分钟，每组都要有可验证的成果"></textarea></details>
         <div id="citations" hidden></div>
         <div class="actions">
-          <button data-act="team" id="faces"></button>
-          <button data-act="limits" id="strategy" class="quiet"></button>
-          <select id="size" aria-label="协作规模"><option value="auto">自动规模</option><option value="save">省额度 · 限 1 次</option><option value="quick">直答 · 1 步</option><option value="draft">起草复核 · 2 步</option><option value="compare">双方案 · 3 步</option><option value="full">完整互审 · 6 步</option></select>
-          <label class="important"><input type="checkbox" id="important">重要审阅</label>
+          <button data-act="sources" data-icon="plus" class="quiet cite">引用资料</button>
+          <select id="size" aria-label="协作规模"><option value="auto">自动协作</option><option value="save">省额度 · 限 1 次</option><option value="quick">直答 · 1 步</option><option value="draft">起草复核 · 2 步</option><option value="compare">双方案 · 3 步</option><option value="full">完整互审 · 6 步</option></select>
           <div class="spacer"></div><small class="shortcut">Ctrl + Enter</small>
-          <button class="primary" id="start" data-act="start">开始协作<i data-icon="arrow"></i></button>
+          <button class="primary" id="start" data-act="start">预览并开始<i data-icon="arrow"></i></button>
         </div>
       </div>
-      <div class="templates"><span>试试</span>
-        <button data-template="0" data-icon="chart">竞品分析</button>
-        <button data-template="1" data-icon="calendar">活动策划</button>
-        <button data-template="2" data-icon="file">研究方案</button>
+      <div class="quickline">
+        <button data-act="samples" data-icon="book" class="quiet">模板库</button>
+        <div class="spacer"></div><span id="planSummary"></span>
+        <button data-act="limits" class="quiet" data-icon="sliders">分工与预算</button>
       </div>
     </section>
     <section id="overview" hidden></section>
-    <section id="workflow">
-      <div class="section-head"><h2>协作流程</h2><span class="count" id="count"></span><div class="spacer"></div>
-        <button class="quiet" id="editTeam" data-act="limits" data-icon="sliders">分工与额度</button></div>
+    <section id="result" hidden></section>
+    <details id="workflow"><summary>协作流程　<span class="count" id="count"></span></summary>
+      <div class="row" id="editTeam"><button data-act="team" id="faces"></button>
+      <button data-act="limits" id="strategy" class="quiet"></button>
+      <label class="important"><input type="checkbox" id="important">重要审阅</label></div>
       <div class="board">
         <div class="stages"><span>01　任务拆解</span><span>02　并行执行</span><span>03　交叉互审</span><span>04　汇总交付</span></div>
         <div class="graph">
@@ -91,8 +89,7 @@
         </div>
         <div class="legend" id="legend"></div>
       </div>
-    </section>
-    <section id="result" hidden></section>
+    </details>
   </div>
     <section id="inspector" aria-label="协作概览"></section>
   </div>

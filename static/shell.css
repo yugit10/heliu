@@ -1,0 +1,27 @@
+#desk{grid-template-columns:minmax(0,1fr)}
+#inspector{display:none}
+.peek #inspector{display:block;position:fixed;right:0;top:0;bottom:0;z-index:5;width:min(338px,92vw);box-shadow:-8px 0 40px #1b174816}
+#sidebar .brand{height:74px}#sidebar .add{margin-bottom:16px}
+#sidebar footer:has(#connection:not(.offline)){display:none}
+.history-label{margin-top:12px}.content{max-width:1020px;padding:32px 44px 55px}
+[data-stage=new] .content{padding-top:clamp(54px,15vh,166px);max-width:920px}
+#compose h1{text-align:center;font-size:clamp(26px,2.4vw,34px);margin-bottom:28px}
+.composer{padding:19px;border-color:#dcdcf0;box-shadow:0 9px 35px #2c25620c}
+#goal{min-height:110px;font-size:16px;resize:vertical}
+.actions #size,.cite{background:#f5f5fc;border:0;padding:8px 11px;border-radius:9px;color:#4c516e}
+.quickline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 0;color:var(--muted);font-size:13px}
+.quickline .quiet{color:var(--accent)}
+#workflow{margin:12px 0 0;padding:12px 0;border-top:1px solid var(--border)}
+#workflow summary,.summaryDetails summary{color:#666e86;overflow-wrap:anywhere}
+#workflow[open] summary{margin-bottom:15px}
+#editTeam{flex-wrap:wrap}#editTeam input{width:16px}
+#workflow .board{margin-bottom:18px}
+#result:not([hidden]){margin-bottom:22px}
+[data-stage=complete] #result .paper{padding:22px 27px;line-height:1.95;font-size:15px}
+#overview .section-head{margin-bottom:9px}
+.summaryDetails{margin:10px 0}.summaryDetails[open] summary{margin-bottom:14px}
+.activity #events{max-height:290px;overflow:auto}
+.taskline span:not(.badge){white-space:normal}
+.taskline b{flex-shrink:0}
+@media(max-width:850px){.content{padding:24px 20px}.shortcut{display:none}}
+@media(max-width:540px){.content{padding:20px 12px}.actions{flex-wrap:wrap}#compose .actions #start{margin-left:auto}.composer{padding:12px}.quickline{gap:3px}}
