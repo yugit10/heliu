@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import json
 from pathlib import Path
 
@@ -13,7 +14,7 @@ import memory
 import vault
 import artifacts
 from learning import learn
-from quotas import Quotas
+from quotas import Quotas, QuotaHistory
 from engine import Engine
 from example import example
 from workflow import ROLES, build_prompt, new_steps
@@ -64,6 +65,7 @@ def create_app(db_path=None, invoke=providers.invoke):
         providers.restore()
     engine = Engine(db_path, invoke)
     quotas = Quotas()
+    history_store = QuotaHistory(db_path)
     spaces = projects.register(app,db_path,payload,validate_roles)
     artifacts.register(app,engine,payload)
     notes=vault.register(app,engine,spaces,payload)
@@ -180,7 +182,16 @@ def create_app(db_path=None, invoke=providers.invoke):
 
     @app.post("/api/quota/<name>")
     def quota(name):
-        return jsonify(quotas.read(name))
+        item=quotas.read(name)
+        try:
+            history_store.record(name,item)
+        except sqlite3.Error:
+            app.logger.warning("Quota history could not be updated")
+        return jsonify(item)
+
+    @app.get("/api/quota-history")
+    def history_week():
+        return jsonify(history_store.week())
 
     @app.get("/api/changes")
     def changes():

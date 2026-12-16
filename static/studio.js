@@ -37,6 +37,7 @@ function meter(label,value,max,caption,warning=false){
 }
 const yuan=v=>'¥'+Number(v).toFixed(4)
 function inspector(){
+  drawQuotaBars()
   const box=$('#inspector'),r=current,p=r?r.routing:preview?.routing
   const head=el('div','row'),hide=button('','inspector','close','icon')
   hide.title='收起侧栏'

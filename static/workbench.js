@@ -120,19 +120,21 @@ function compareVersions(key,step,item){
   }
   panel.append(localButton('返回步骤',()=>stepDetail(key)),el('p','hint','按句标出删减与新增内容，顺序变化不着色。'),grid)
 }
-async function stats(days='30'){
+async function stats(days='30',initial='calls'){
   modal('用量与质量 · '+(space?.name||'个人工作区'))
   const range=el('select')
   for(const [v,title] of [['7','近 7 天'],['30','近 30 天'],['0','全部记录']])range.append(new Option(title,v))
   range.value=days
   range.onchange=()=>stats(range.value).catch(err=>notify(err.message))
   panel.append(range)
-  const {models,daily,trend}=await api('report?days='+days+'&project='+(space?.id||''))
+  const [{models,daily,trend},windows]=await Promise.all([
+    api('report?days='+days+'&project='+(space?.id||'')),api('quota-history')
+  ])
   if(!range.isConnected)return
   const totals=Object.values(daily).reduce((sum,x)=>[sum[0]+x.estimate,sum[1]+x.held],[0,0])
   const price=n=>'¥'+(n/1e6).toFixed(4)
   panel.append(el('div','thread-note','DeepSeek 估算 '+price(totals[0])+'　未结算预留 '+price(totals[1])))
-  trends(trend,daily)
+  trends(trend,daily,windows,initial)
   const table=el('table','stats'),head=el('tr')
   for(const title of ['模型','尝试','成功 / 失败','成功率','评分'])head.append(el('th','',title))
   table.append(head)

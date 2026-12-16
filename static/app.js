@@ -230,7 +230,7 @@ function settingsPage(id){
     if(key===id)link.setAttribute('aria-current','page')
     nav.append(link)
   }
-  nav.append(el('small','','合流　v1.0.0'))
+  nav.append(el('small','','合流　v1.1.0'))
   panel.append(el('h2','subtitle',pages[id][0]))
 }
 function privacy(){
@@ -470,6 +470,7 @@ async function act(b){
   if(action!=='menu')document.body.classList.remove('expanded')
   switch(action){
     case 'inspector':toggleInspector();break
+    case 'trends':await stats('7');break
     case 'stats':await stats();break
     case 'space':projectForm();break
     case 'library':library();break
@@ -597,6 +598,7 @@ async function loadQuota(id){
   target.className=data.error||data.available===false?'warn':''
   if(id==='deepseek'){target.dataset.amount=data.balances?target.textContent:'';maskAmounts()}
   target.title=data.checked?'更新于 '+new Date(data.checked*1000).toLocaleTimeString():''
+  drawQuotaBars()
   if(!current)syncPlan();else inspector()
 }
 async function refreshQuotas(){
@@ -620,7 +622,8 @@ function quotaDetail(id){
   }
   if(data.available===false)panel.append(el('p','error','当前额度不足，新任务暂时跳过此渠道。'))
   if(data.checked)panel.append(el('p','hint','更新于 '+new Date(data.checked*1000).toLocaleString()+' · 执行中约 30 秒，空闲约 60 秒刷新'))
-  panel.append(button('模型与密钥','models','plug','outline'))
+  if(id==='deepseek')panel.append(el('p','hint','顶部进度条为今日预算剩余，含未结算预留。账户余额单独显示。'))
+  panel.append(localButton('查看近七天趋势',()=>stats('7',id)),button('模型与密钥','models','plug','outline'))
 }
 async function init(){
   config=await api('setup')

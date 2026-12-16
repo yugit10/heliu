@@ -13,7 +13,12 @@ def mock_inference(role,prompt,stop):
 def run():
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
         providers.catalog=lambda:{k:dict(name=k,ready=True,note="offline") for k in ("codex","deepseek","agy","claude")}
-        quotas.Quotas.read=lambda self,name:dict(windows=[dict(label='每周',left=70)],checked=1800000000)
+        import time
+        def get_quota(self,name):
+            if name=="deepseek":
+                return dict(balances=[dict(currency="CNY",total_balance="10.00",topped_up_balance="10.00",granted_balance="0")],checked=time.time())
+            return dict(windows=[dict(label="5 小时",left=80),dict(label="每周",left=15)],checked=time.time())
+        quotas.Quotas.read=get_quota
         server=make_server('127.0.0.1',0,app.create_app(Path(folder)/'test.db',mock_inference),threaded=True)
         logging.getLogger('werkzeug').setLevel(logging.ERROR)
         threading.Thread(target=server.serve_forever,daemon=True).start()
@@ -25,6 +30,19 @@ def run():
         page.goto('http://127.0.0.1:'+str(server.server_port))
         page.wait_for_selector('#nodes .node')
         page.wait_for_selector('#inspector .feeditem')
+        expect(page.locator('.quotas progress:visible')).to_have_count(3)
+        expect(page.locator('.quotas [data-id=codex] progress')).to_have_attribute('value','15')
+        expect(page.locator('.quotas [data-id=deepseek] small')).to_contain_text('预算剩 100%')
+        page.screenshot(path='.local/topbar.png')
+        page.click('[data-act=trends]')
+        page.click('[data-metric=codex]')
+        page.select_option('.weekly select','每周')
+        expect(page.locator('.trend i.missing')).to_have_count(6)
+        expect(page.locator('.trend b').last).to_have_text('15%')
+        page.click('[data-metric=deepseek]')
+        expect(page.locator('.trend b').last).to_have_text('¥0.0000')
+        page.screenshot(path='.local/usage.png')
+        page.keyboard.press('Escape')
         page.select_option('#size','save')
         expect(page.locator('#legend')).to_contain_text('只调用一次')
         page.select_option('#size','auto')

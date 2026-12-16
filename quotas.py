@@ -4,6 +4,8 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import sqlite3
+from contextlib import closing
 import time
 import urllib.request
 import urllib.error
@@ -36,7 +38,7 @@ def codex():
         timer = threading.Timer(26, proc.stdin.close)
         timer.start()
         try:
-            request(dict(id=1, method="initialize", params=dict(clientInfo=dict(name="heliu", version="1.0.0"))))
+            request(dict(id=1, method="initialize", params=dict(clientInfo=dict(name="heliu", version="1.1.0"))))
             request(dict(method="initialized"))
             result = request(dict(id=2, method="account/rateLimits/read", params={}))
             record = result["rateLimits"]
@@ -147,3 +149,36 @@ class Quotas:
             if any(w["left"]<=0 for w in item.get("claude", [])):
                 options["claude"]["ready"] = False
         return options
+
+
+class QuotaHistory:
+    """One successful daily reading per local subscription window, no account identifiers."""
+    def __init__(self,path):
+        self.path=path
+        with closing(sqlite3.connect(path)) as db,db:
+            db.execute("""CREATE TABLE IF NOT EXISTS quota_history(
+                day TEXT, provider TEXT, label TEXT, checked REAL, remaining REAL,
+                PRIMARY KEY(day,provider,label))""")
+            db.execute("DELETE FROM quota_history WHERE day < date('now','localtime','-6 days')")
+
+    def record(self,provider,item):
+        if provider not in ("codex","agy") or item.get("error") or not item.get("checked"):
+            return
+        values={}
+        for window in item.get("windows",[]):
+            label,left=window["label"],window["left"]
+            if type(left) in (float,int) and 0<=left<=100:
+                values[label]=min(values.get(label,100),left)
+        if not values:return
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("DELETE FROM quota_history WHERE day < date('now','localtime','-6 days')")
+            db.executemany("""INSERT INTO quota_history VALUES(date(?,'unixepoch','localtime'),?,?,?,?)
+                ON CONFLICT(day,provider,label) DO UPDATE SET checked=excluded.checked,
+                remaining=excluded.remaining WHERE excluded.checked>quota_history.checked""",
+                [(item["checked"],provider,k,item["checked"],v) for k,v in values.items()])
+
+    def week(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            return [dict(day=d,provider=p,label=w,checked=t,left=v) for d,p,w,t,v in db.execute(
+                """SELECT * FROM quota_history WHERE day BETWEEN date('now','localtime','-6 days')
+                   AND date('now','localtime') ORDER BY provider,label,day""")]

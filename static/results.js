@@ -99,19 +99,73 @@ function learningExplanation(p){
   details.append(el('p','hint','仅看当前工作区同类任务，每类步骤至少 5 次明确结果，评分至少 3 条才使用。额度限制始终优先。'))
   panel.append(details)
 }
-function trends(trend,daily){
-  const grid=el('div','trend'),dates=[]
+function drawQuotaBars(){
+  for(const id of ['codex','agy','deepseek']){
+    const data=quotas[id],target=$('#q-'+id),card=target.parentElement
+    let bar=card.querySelector('progress'),caption=card.querySelector('small')
+    if(!bar){
+      bar=el('progress');bar.max=100;caption=el('small')
+      card.append(caption,bar)
+    }
+    const ds=id==='deepseek',limit=config.settings.dayCny
+    const w=data?.windows?.reduce((a,b)=>!a||a.left>b.left?b:a,null)
+    const valid=ds?!!data?.balances&&limit>0:!!w&&!data?.error
+    bar.hidden=caption.hidden=!valid
+    card.classList.toggle('low',false)
+    card.title=target.title
+    if(!valid)continue
+    const value=ds?Math.max(0,100*(limit-spent)/limit):w.left
+    if(!ds)target.textContent=w.label+'余 '+w.left+'%'
+    const label=ds?'今日预算剩 '+Math.floor(value+1e-8)+'%':w.label+'剩余 '+value+'%'
+    if(ds)caption.textContent=label
+    else caption.hidden=true
+    card.title=(ds?label+'（计入预留）':data.windows.map(x=>x.label+'剩余 '+x.left+'%').join(' · '))+'　'+target.title
+    bar.value=value
+    bar.setAttribute('aria-label',provider(id)+' '+label)
+    card.classList.toggle('low',value<config.settings.low||data.available===false||value===0)
+  }
+}
+function trends(trend,daily,windows,initial){
+  const box=el('section','weekly'),dates=[],tabs=el('div','row wrap'),grid=el('div','trend'),caption=el('p','hint')
+  const selector=el('select')
+  selector.setAttribute('aria-label','额度窗口')
   for(let i=6;i>=0;i--){
     const d=new Date();d.setDate(d.getDate()-i)
     dates.push([d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'))
   }
-  const max=Math.max(1,...dates.map(day=>trend[day]||0))
-  for(const day of dates){
-    const cell=el('div'),bar=el('i')
-    bar.style.height=3+48*(trend[day]||0)/max+'px'
-    cell.append(el('b','',trend[day]||0),bar,el('small','',day.slice(5)))
-    cell.title='DS 估算 '+yuan((daily[day]?.estimate||0)/1e6)
-    grid.append(cell)
+  function draw(id,keep=false){
+    const subscription=id==='codex'||id==='agy',cost=id==='deepseek'
+    for(const tab of tabs.children)tab.setAttribute('aria-pressed',String(tab.dataset.metric===id))
+    const labels=[...new Set(windows.filter(x=>x.provider===id).map(x=>x.label))]
+    if(!keep)selector.replaceChildren(...labels.map(k=>new Option(k,k)))
+    selector.hidden=!subscription||labels.length<2
+    selector.onchange=()=>draw(id,true)
+    const points=dates.map(day=>{
+      const sample=windows.find(x=>x.provider===id&&x.label===selector.value&&x.day===day)
+      const amount=cost?(daily[day]?.estimate||0)/1e6:subscription?sample?.left:(trend[day]||0)
+      const title=day+(sample?' · '+new Date(sample.checked*1000).toLocaleTimeString():'')+
+        (cost?' · 未结算预留 '+yuan((daily[day]?.held||0)/1e6):'')
+      return {day,amount,title}
+    })
+    const max=subscription?100:Math.max(0.000001,...points.map(p=>p.amount))
+    grid.replaceChildren()
+    for(const {day,amount,title} of points){
+      const cell=el('div'),bar=el('i')
+      const value=amount==null?'—':cost?yuan(amount):amount+(subscription?'%':'')
+      bar.style.height=(amount?Math.max(3,64*amount/max):2)+'px'
+      if(amount==null)bar.className='missing'
+      cell.append(el('b','',value),bar,el('small','',day.slice(5)))
+      cell.title=title+' · '+value
+      grid.append(cell)
+    }
+    caption.textContent=subscription?
+      '本机账户 · '+(selector.value||'暂无数据')+'。每天最后一次成功查询的剩余比例，含其他应用用量。重置后可能回升，横线表示没有记录。':
+      cost?'当前工作区 · DeepSeek 每日估算费用（元），不含未结算预留。':'当前工作区 · 每天发起的调用次数，包含失败和重试。'
   }
-  panel.append(el('b','','近七天调用次数'),grid)
+  for(const [id,name] of [['calls','调用次数'],['deepseek','DS 费用'],['codex','Codex 剩余'],['agy','Gemini 剩余']]){
+    const tab=localButton(name,()=>draw(id),'quiet')
+    tab.dataset.metric=id;tabs.append(tab)
+  }
+  box.append(el('b','','近七天趋势'),tabs,selector,grid,caption)
+  panel.append(box);draw(initial)
 }

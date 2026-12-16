@@ -22,3 +22,13 @@
 #printing{display:none}@media print{body:has(#printing)>:not(#printing){display:none!important}#printing{display:block!important}.rich pre{white-space:pre-wrap}.rich table{max-width:100%}.rich .tablewrap{overflow:visible}.rich td{overflow-wrap:anywhere}table,pre,tr{break-inside:avoid}}
 @media(max-width:710px){.reader.split{display:block}.controls{gap:5px}}
 @media(max-height:860px){aside nav button{padding-block:8px}.brand{height:66px}.history-label{margin-top:9px;padding-top:7px}.add{margin-bottom:10px}footer{padding-block:12px}}
+.quotas button[data-id]{display:grid;grid-template-columns:auto 1fr;column-gap:7px;row-gap:4px;padding:6px 10px;min-width:129px;text-align:left;--tone:#16876f}
+.quotas button[data-id] span{font-variant-numeric:tabular-nums;text-align:right;max-width:168px;overflow:hidden;text-overflow:ellipsis}
+.quotas button[data-id=agy]{--tone:#5c56d7}.quotas button[data-id=deepseek]{--tone:#2877ce;grid-template-columns:auto auto auto}
+.quotas button[data-id].low{--tone:#bf6908;background:#fff6e9}.quotas button.low span{color:#a44e00}
+.quotas button small{color:#666d84;font-size:10px}.quotas .trend-link{font-weight:600;color:#5449c8;background:#f1efff}
+.quotas progress{grid-column:1/-1;width:100%;height:4px;display:block;border:0;border-radius:4px;overflow:hidden}
+.quotas progress::-webkit-progress-bar{background:#e1e4ef}.quotas progress::-webkit-progress-value{background:var(--tone);border-radius:4px}
+.weekly{padding:16px 0 0}.weekly .row{margin:10px 0;gap:3px}.weekly .quiet{transition:none}.weekly .quiet[aria-pressed=true]{background:var(--soft);color:var(--accent);font-weight:600}
+.weekly select{width:auto;font-size:12px;padding:4px 8px}.weekly .trend{min-height:112px;overflow-x:auto;justify-content:space-between}.weekly .trend div{min-width:52px;flex:1;gap:5px;font-size:11px}.weekly .trend i{width:55%;background:linear-gradient(#7367df,#a7a1f0)}.weekly .trend i.missing{background:#d9dcea}.weekly .hint{margin:8px 0}
+@media(max-width:1140px){.quotas{order:2;width:100%;justify-content:flex-start;gap:6px}.quotas button[data-id]{min-width:109px;padding:5px 7px}}
