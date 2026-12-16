@@ -9,6 +9,7 @@ import providers
 import routing
 import projects
 import workbench
+import memory
 from quotas import Quotas
 from engine import Engine
 from example import example
@@ -61,6 +62,7 @@ def create_app(db_path=None, invoke=providers.invoke):
     engine = Engine(db_path, invoke)
     quotas = Quotas()
     spaces = projects.register(app,db_path,payload,validate_roles)
+    mem=memory.register(app,engine,spaces,payload)
     engine.on_call = quotas.invalidate
     app.extensions["engine"] = engine
     token = os.getenv("HELIU_SESSION")
@@ -190,6 +192,7 @@ def create_app(db_path=None, invoke=providers.invoke):
         goal = field(obj.get("goal"), 12000)
         roles = validate_roles(obj.get("roles"))
         snapshot=spaces.snapshot(obj)
+        mem.attach(obj,snapshot,goal)
         if len(snapshot.get("context",""))+len(goal)>19000:
             raise ValueError("任务与项目资料合计超过 19000 字，请缩短。")
         options=quotas.options()
@@ -206,7 +209,7 @@ def create_app(db_path=None, invoke=providers.invoke):
         if not plan:
             raise ValueError("可用渠道的调用上限或余额不足，请配置密钥或调整额度。")
         if request.path == "/api/preview":
-            return jsonify(plan=plan, routing=p, steps=steps, sources=snapshot.get("sources",[]),memoryUsed=snapshot.get("memoryUsed",False))
+            return jsonify(plan=plan, references=snapshot["references"],digest=snapshot["digest"],routing=p, steps=steps, sources=snapshot.get("sources",[]),memoryUsed=snapshot.get("memoryUsed",False))
         if "plan" in obj and plan != obj["plan"]:
             raise ValueError("模型状态已变化，请重新核对分工。")
         return jsonify(engine.start(goal, roles, p, snapshot)), 201

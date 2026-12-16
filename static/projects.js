@@ -17,11 +17,12 @@ function switchSpace(id,initial=false){
   localStorage.setItem('lastSpace',menu.value)
   roles=space?.roles||globalTeam
   config.settings=space?.settings||globalSettings
-  picked.clear();useMemory=true
+  picked.clear();omitted.clear();preview=null;useMemory=true
   if(!initial){
     const draft=drafts.get(menu.value)
     $('#goal').value=draft?.goal||'';$('#search').value='';$('#important').checked=!!draft?.important
     $('#size').value=draft?.economy?'save':draft?.size||'auto'
+    omitted=new Set(draft?.omit||[])
     picked=new Set((draft?.files||[]).filter(k=>space?.files[k]));useMemory=draft?.remember??true
     navigate(null)
   }
@@ -29,15 +30,17 @@ function switchSpace(id,initial=false){
 }
 function renderSources(){
   const box=$('#citations')
-  box.hidden=!space
   box.replaceChildren()
+  const refs=preview?.references||[]
+  box.hidden=!space&&!refs.length&&!omitted.size&&useMemory
+  if(refs.length||omitted.size||!useMemory)box.append(localButton('引用记忆 '+refs.length,()=>showReferences(refs,false),'source'))
   if(!space)return
   box.append(button(space.name,'library','file','source'))
   if(space.memory){
     const row=el('label','remember'),b=el('input')
     b.type='checkbox';b.checked=useMemory
     b.onchange=()=>{useMemory=b.checked;syncPlan()}
-    row.append(b,document.createTextNode('引用记忆'));box.append(row)
+    row.append(b,document.createTextNode('引用项目背景与记忆'));box.append(row)
   }
   box.append(button(picked.size?'已引用 '+picked.size+' 份资料':'选择资料','library','plus','source'))
 }

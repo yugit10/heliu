@@ -18,6 +18,7 @@ class Engine:
     def __init__(self, path, invoke):
         self.path = path
         self.ledger = Ledger(path)
+        self.suggest = lambda run: None
         self.on_call = lambda provider: None
         self.invoke = invoke
         self.lock = threading.RLock()
@@ -98,6 +99,11 @@ class Engine:
         run["status"] = next((s for s in ("running", "waiting", "failed") if s in states), "done")
         if run["status"] != "running":
             self.stops.pop(rid, None)
+        if run["status"]=="done":
+            try:
+                self.suggest(run)
+            except (ValueError,sqlite3.Error):
+                run["memoryWarning"]="未能生成记忆候选，原稿已保留。"
         self.save(run)
         for args in jobs:
             threading.Thread(target=self.execute, args=args, daemon=True).start()

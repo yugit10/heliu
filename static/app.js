@@ -68,7 +68,7 @@ function defaults(){
 }
 function provider(id){return config.providers[id]?.name||({manual:'历史接力',dsh:'DSH',example:'离线示例'}[id]||'待分配')}
 function requestBody(){
-  return {project:space?.id,files:[...picked],remember:useMemory,goal:$('#goal').value.trim(),size:$('#size').value==='save'?'quick':$('#size').value,economy:$('#size').value==='save',roles,settings:config.settings,important:$('#important').checked}
+  return {omit:[...omitted],project:space?.id,files:[...picked],remember:useMemory,goal:$('#goal').value.trim(),size:$('#size').value==='save'?'quick':$('#size').value,economy:$('#size').value==='save',roles,settings:config.settings,important:$('#important').checked}
 }
 async function syncPlan(){
   const n=++previewId, obj=requestBody()
@@ -77,6 +77,7 @@ async function syncPlan(){
   catch(err){result={error:err.message}}
   if(n!==previewId)return
   preview=result
+  renderSources()
   showBoard()
 }
 function badge(status){return el('span','badge '+status,statusText[status])}
@@ -148,6 +149,8 @@ function render(){
   const events=r.routing?activity(r):null
   $('#overview').replaceChildren(head,el('p','goal',r.goal))
   if(events)$('#overview').append(events)
+  if(r.references?.length)$('#overview').append(localButton('查看已引用的 '+r.references.length+' 条记忆',()=>showReferences(r.references,true)))
+  if(r.memoryWarning)$('#overview').append(el('p','error',r.memoryWarning))
   if(r.project)$('#overview').append(el('p','hint',contextSummary(r)))
   if(r.discussion?.length||r.notice){
     const info=el('div','thread-note')
@@ -169,7 +172,7 @@ function render(){
   if(r.status==='done'||r.side){
     const bar=el('div','section-head')
     bar.append(el('h2','','最终成果'),el('div','spacer'),button('复制','copy','copy'),button('导出记录','export','download','outline'))
-    if(space&&r.project===space.id)bar.append(button('记为决策','pin','book','quiet'))
+    if(!demo)bar.append(button('记为决策','pin','book','quiet'))
     if(r.acceptance)bar.append(el('span','badge '+(r.acceptance==='已验收'?'done':'waiting'),'主编 · '+r.acceptance))
     if(r.routing){
       const more=button('追问与版本','step','redo','outline')
@@ -224,7 +227,7 @@ function settingsPage(id){
     if(key===id)link.setAttribute('aria-current','page')
     nav.append(link)
   }
-  nav.append(el('small','','合流　v0.7.0'))
+  nav.append(el('small','','合流　v0.8.0'))
   panel.append(el('h2','subtitle',pages[id][0]))
 }
 function privacy(){
@@ -427,10 +430,16 @@ async function confirmStart(trial=false){
     obj.settings={...config.settings,rounds:0,mode:'通用',limits:{codex:2,agy:2,deepseek:2,claude:0},total:6}
   }
   if(!obj.goal){$('#goal').focus();notify('先写下你想完成的任务');return}
-  const {plan,routing,steps:planned,sources,memoryUsed}=await api('preview',obj)
-  confirmed={...obj,plan,trial}
+  const {plan,routing,steps:planned,sources,memoryUsed,references,digest}=await api('preview',obj)
+  confirmed={...obj,plan,trial,digest}
   modal(trial?'确认三家联调':'确认协作 · '+routing.group+'任务')
   if(space)panel.append(el('p','hint','项目 · '+[space.name,memoryUsed?'包含记忆':'不含记忆',...sources].join(' / ')))
+  if(references.length){
+    const details=el('details')
+    details.append(el('summary','','发送 '+references.length+' 条已确认记忆'))
+    for(const m of references)details.append(el('p','hint',m.kind+' · '+m.text))
+    panel.append(details)
+  }
   if(trial)panel.append(el('p','hint','用虚构读书会题目执行全流程，不使用 Claude。仅此次采用下列独立限额，不自动重试。'))
   for(const [key,cap] of Object.entries(routing.allowed)){
     const steps=Object.keys(plan).filter(k=>plan[k]===key)
@@ -456,7 +465,8 @@ async function act(b){
     case 'space':projectForm();break
     case 'library':library();break
     case 'editSpace':projectForm(true);break
-    case 'pin':projectForm(true,current.goal.slice(0,120)+'\n'+current.steps.final.output);break
+    case 'memories':await memories();break
+    case 'pin':memoryForm(null,current);break
     case 'menu':document.body.classList.toggle(matchMedia('(max-width: 850px)').matches?'expanded':'compact');break
     case 'search':$('#search').hidden=!$('#search').hidden;$('#search').value='';historyList();$('#search').focus();break
     case 'help':help();break
