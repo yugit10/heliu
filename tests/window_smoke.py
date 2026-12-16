@@ -8,7 +8,7 @@ import app, providers, quotas
 from unittest.mock import patch
 
 def mock_inference(role,prompt,stop):
-    return "测试输出 · "+role["provider"]
+    return "测试输出 · "+role["provider"]+"\n\n|列|值|\n|---|---|\n|x|$x^2$|\n\n```python\nprint(1)\n```\n<script>bad()</script>"
 
 def run():
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
@@ -24,12 +24,19 @@ def run():
         page.on("pageerror",lambda e:errors.append(str(e)))
         page.goto('http://127.0.0.1:'+str(server.server_port))
         page.wait_for_selector('#nodes .node')
+        page.wait_for_selector('#inspector .feeditem')
+        page.select_option('#size','save')
+        expect(page.locator('#legend')).to_contain_text('最多 1 次')
+        page.select_option('#size','auto')
         page.fill('#goal','2加3等于几')
         expect(page.locator('#nodes .node')).to_have_count(1)
         page.click('#start')
         page.click('[data-act="confirm"]')
         page.wait_for_selector('#result article')
         assert '测试输出' in page.inner_text('#result')
+        for selector in ['table .katex','code.hljs']:
+            page.wait_for_selector('#result '+selector)
+        assert page.locator('#result script').count()==0
         page.on("dialog",lambda d:d.accept())
         page.click('#result [data-act=step]')
         page.click('[aria-label="4 星"]')
@@ -69,6 +76,7 @@ def run():
         expect(page.locator('#events .event')).to_have_count(6)
         page.select_option('#projectPick','')
         expect(page.locator('#goal')).to_have_value('为科研小组设计实验')
+        page.screenshot(path='.local/window.png')
         assert not errors,errors
         print('Desktop UI offline smoke passed')
         browser.close()

@@ -1,5 +1,7 @@
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
+python assets.py
+if ($LASTEXITCODE) {throw "Cannot prepare offline display assets"}
 $dest = Join-Path $PSScriptRoot 'desktop-app'
 New-Item -ItemType Directory -Force -Path $dest,'.local' | Out-Null
 $version = '1.0.4402.50'

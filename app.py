@@ -2,7 +2,7 @@ import os
 import json
 from pathlib import Path
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
 import providers
@@ -83,7 +83,7 @@ def create_app(db_path=None, invoke=providers.invoke):
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
         return response
 
     @app.errorhandler(ValueError)
@@ -101,6 +101,12 @@ def create_app(db_path=None, invoke=providers.invoke):
     @app.get("/")
     def index():
         return app.send_static_file("index.html")
+
+    @app.get("/render/<path:name>")
+    def assets(name):
+        if not name.endswith((".js",".css",".woff2")):
+            raise KeyError(name)
+        return send_from_directory(ROOT/".local"/"render",name)
 
     @app.get("/api/setup")
     def setup():
@@ -189,6 +195,12 @@ def create_app(db_path=None, invoke=providers.invoke):
         options=quotas.options()
         options["deepseek"]["spent"]=engine.ledger.today()/1e6
         p = routing.prepare(goal, roles, obj.get("settings", {}), options, obj.get("important") is True, obj.get("size","auto"))
+        if obj.get("economy") is True:
+            if obj.get("important") or obj.get("size")!="quick":
+                raise ValueError("节省模式仅支持直答")
+            p.update(total=1,rounds=0)
+            if any(k in p["allowed"] for k in ("codex","agy")):
+                p["allowed"].pop("deepseek",None)
         steps = new_steps(p["shape"])
         plan = routing.allocate(p, steps)
         if not plan:

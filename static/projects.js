@@ -21,7 +21,7 @@ function switchSpace(id,initial=false){
   if(!initial){
     const draft=drafts.get(menu.value)
     $('#goal').value=draft?.goal||'';$('#search').value='';$('#important').checked=!!draft?.important
-    $('#size').value=draft?.size||'auto'
+    $('#size').value=draft?.economy?'save':draft?.size||'auto'
     picked=new Set((draft?.files||[]).filter(k=>space?.files[k]));useMemory=draft?.remember??true
     navigate(null)
   }

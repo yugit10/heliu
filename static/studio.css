@@ -1,0 +1,18 @@
+#desk{display:grid;grid-template-columns:minmax(0,1fr) 262px;align-items:start}
+.content{min-width:0;width:100%;padding:36px clamp(24px,3vw,55px)}
+#inspector{position:sticky;top:0;max-height:100vh;min-height:calc(100vh - 66px);padding:24px 18px;border-left:1px solid var(--border);overflow:auto;background:#fcfcff;scrollbar-width:thin}
+#inspector h2{font-size:15px}.feeditem{width:100%;text-align:left;align-items:flex-start;justify-content:flex-start;padding:9px 7px;gap:12px;font-size:13px}
+.feeditem small,.costs small{display:block;color:var(--muted);font-size:11px}.feeditem p{font-size:12px;color:#515872;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.feeditem .avatar{font-size:30px}.costs{border-top:1px solid var(--border);padding:16px 4px;margin-top:14px}
+.meter{margin-top:12px;font-size:12px}.meter .row{justify-content:space-between;margin:0;gap:3px}
+.meter progress{width:100%;height:6px;border:0;display:block;margin:6px 0;border-radius:5px;overflow:hidden}
+.meter progress::-webkit-progress-bar{background:#e9eaf5}.meter progress::-webkit-progress-value{background:var(--accent);border-radius:6px}.alert b{color:#995800}.alert progress::-webkit-progress-value{background:#e79532}
+.paper.rich{white-space:normal;min-width:0;max-width:100%}.rich h1,.rich h2{font-size:19px;margin:18px 0 10px}.rich pre{white-space:pre;overflow:auto}.rich code{font:13px/1.7 Consolas,monospace}
+.rich blockquote{border-left:3px solid #afaae8;margin:15px 0;padding-left:15px;color:#585f78}.tablewrap,.katex-display{overflow:auto}.rich table{border-collapse:collapse;min-width:60%;margin:10px 0}.rich td,.rich th{padding:8px 12px;border:1px solid #dde0ed}.rich th{background:#f4f5fb}.rich pre code.hljs{background:transparent;padding:0}
+.folded #desk{grid-template-columns:minmax(0,1fr)}.folded #inspector{display:none}
+@media(min-width:1200px) and (max-width:1450px){
+ body:not(.folded) .content{padding:32px 24px}body:not(.folded) .node{width:89%;padding:10px}body:not(.folded) .node-row{gap:6px}body:not(.folded) .node .avatar{font-size:30px}
+ body:not(.folded) .node-foot{font-size:11px}body:not(.folded) .actions{gap:7px}body:not(.folded) .shortcut{display:none}
+}
+@media(max-width:1199px){#desk{grid-template-columns:minmax(0,1fr)}#inspector{display:none}.peek #inspector{display:block;position:fixed;top:0;right:0;bottom:0;width:290px;box-shadow:-10px 0 32px #29255520;z-index:5}}
+@media(max-width:700px){.content{padding:24px 15px}}

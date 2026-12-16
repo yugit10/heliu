@@ -56,6 +56,7 @@ class Engine:
             run = dict(id=uuid.uuid4().hex, goal=goal, roles=deepcopy(roles),
                        steps=new_steps((routing or {}).get("shape")), created=time.time(), status="running")
             run.update(snapshot or {})
+            run["baseCalls"]=len(run["steps"])
             if routing:
                 run["routing"] = deepcopy(routing)
                 if not allocate(run["routing"], run["steps"]):

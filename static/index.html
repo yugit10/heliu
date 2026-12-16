@@ -4,7 +4,15 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>合流 · 多智能体协作台</title>
 <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/render/katex.min.css">
+<link rel="stylesheet" href="/render/github.min.css">
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/studio.css">
+<script src="/render/markdown-it.min.js" defer></script>
+<script src="/render/katex.min.js" defer></script>
+<script src="/render/auto-render.min.js" defer></script>
+<script src="/render/highlight.min.js" defer></script>
+<script src="/static/studio.js" defer></script>
 <script src="/static/projects.js" defer></script>
 <script src="/static/workbench.js" defer></script>
 <script src="/static/app.js" defer></script>
@@ -38,8 +46,9 @@
       <button data-act="quotaDetail" data-id="deepseek"><b>DeepSeek</b><span id="q-deepseek">查询中</span></button>
       <small id="q-time"></small><button data-act="refreshQuota" id="refreshQuota" title="刷新余额和额度" aria-label="刷新余额和额度" data-icon="redo" class="icon"></button>
     </div>
+    <button class="icon" data-act="inspector" data-icon="panel" title="切换协作侧栏" aria-label="切换协作侧栏"></button>
     <button data-act="settings" data-icon="gear" class="icon top-settings" aria-label="应用设置"></button></header>
-  <div class="content">
+  <div id="desk"><div class="content">
     <section id="compose">
       <h1>今天，想让团队完成什么？</h1>
       <div class="composer">
@@ -48,7 +57,7 @@
         <div class="actions">
           <button data-act="team" id="faces"></button>
           <button data-act="limits" id="strategy" class="quiet"></button>
-          <select id="size" aria-label="协作规模"><option value="auto">自动规模</option><option value="quick">直答 · 1 步</option><option value="draft">起草复核 · 2 步</option><option value="compare">双方案 · 3 步</option><option value="full">完整互审 · 6 步</option></select>
+          <select id="size" aria-label="协作规模"><option value="auto">自动规模</option><option value="save">省额度 · 限 1 次</option><option value="quick">直答 · 1 步</option><option value="draft">起草复核 · 2 步</option><option value="compare">双方案 · 3 步</option><option value="full">完整互审 · 6 步</option></select>
           <label class="important"><input type="checkbox" id="important">重要审阅</label>
           <div class="spacer"></div><small class="shortcut">Ctrl + Enter</small>
           <button class="primary" id="start" data-act="start">开始协作<i data-icon="arrow"></i></button>
@@ -78,6 +87,8 @@
       </div>
     </section>
     <section id="result" hidden></section>
+  </div>
+    <section id="inspector" aria-label="协作概览"></section>
   </div>
 </main>
 </div>

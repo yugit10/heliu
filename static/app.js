@@ -68,7 +68,7 @@ function defaults(){
 }
 function provider(id){return config.providers[id]?.name||({manual:'历史接力',dsh:'DSH',example:'离线示例'}[id]||'待分配')}
 function requestBody(){
-  return {project:space?.id,files:[...picked],remember:useMemory,goal:$('#goal').value.trim(),size:$('#size').value,roles,settings:config.settings,important:$('#important').checked}
+  return {project:space?.id,files:[...picked],remember:useMemory,goal:$('#goal').value.trim(),size:$('#size').value==='save'?'quick':$('#size').value,economy:$('#size').value==='save',roles,settings:config.settings,important:$('#important').checked}
 }
 async function syncPlan(){
   const n=++previewId, obj=requestBody()
@@ -125,6 +125,7 @@ function showBoard(){
     if($('#important').checked&&preview.plan.review_a!=='claude')tip+=' · Claude 未启用，沿用常规互审'
   }
   if(route)tip=route.group+'任务 · 已发起 '+route.attempts.length+' / '+route.total+' 次调用 · 点击步骤查看详情'
+  inspector()
   legend.replaceChildren(icon('cursor'),el('span','',tip))
 }
 function render(){
@@ -184,7 +185,7 @@ function render(){
     result.append(b)
   }
 }
-function markdown(text){
+function plainMarkdown(text){
   const box=el('article','paper')
   let code
   for(const line of text.split('\n')){
@@ -223,7 +224,7 @@ function settingsPage(id){
     if(key===id)link.setAttribute('aria-current','page')
     nav.append(link)
   }
-  nav.append(el('small','','合流　v0.6.0'))
+  nav.append(el('small','','合流　v0.7.0'))
   panel.append(el('h2','subtitle',pages[id][0]))
 }
 function privacy(){
@@ -421,7 +422,7 @@ async function confirmStart(trial=false){
   const obj=requestBody()
   if(trial){
     if(!config.providers.deepseek.ready)return notify('请先保存 DeepSeek 官方密钥')
-    obj.files=[];obj.remember=false;obj.roles=defaults();obj.size='full';obj.important=false
+    obj.files=[];obj.remember=false;obj.roles=defaults();obj.size='full';obj.economy=false;obj.important=false
     obj.goal='三家自动联调 · 24 人分为 4 组，线下读书会只有 30 分钟，无网且不能花钱。原方案是 5 分钟签到、12 分钟在线视频、每组展示 4 分钟、3 分钟总结。算清超时量，给出离线且每组都能展示的 30 分钟安排和验收条件。只使用文字，每步不超过 180 字。'
     obj.settings={...config.settings,rounds:0,mode:'通用',limits:{codex:2,agy:2,deepseek:2,claude:0},total:6}
   }
@@ -437,6 +438,7 @@ async function confirmStart(trial=false){
     row.append(el('b','',provider(key)),el('span','',steps.map(k=>planned[k].title).join('、')||'仅作替补'),el('small','',steps.length+' / '+cap+' 次'))
     panel.append(row)
   }
+  if(routing.total===1)panel.append(el('p','thread-note','省额度模式 · 仅一次调用，不自动替补。'))
   if(routing.shape==='full'){
     const spare=Math.max(0,Math.min(routing.total,Object.values(routing.allowed).reduce((n,v)=>n+v,0))-6)
     panel.append(el('p','thread-note',routing.rounds&&spare?'基础流程 6 步，讨论与替补共用剩余 '+spare+' 次。讨论最多 '+routing.rounds+' 轮，重复争议提前结束。':'完整互审 6 步，不追加讨论。'))
@@ -449,6 +451,7 @@ async function act(b){
   if(b.dataset.template){$('#goal').value=templates[+b.dataset.template];await syncPlan();$('#goal').focus();return}
   if(action!=='menu')document.body.classList.remove('expanded')
   switch(action){
+    case 'inspector':toggleInspector();break
     case 'stats':await stats();break
     case 'space':projectForm();break
     case 'library':library();break
@@ -547,7 +550,7 @@ async function refresh(){
 const quotas={}, qVersion={},pendingQueries=new Set()
 let nextQuota={deepseek:0,codex:0,agy:0}
 async function updateQuotas(){
-  const {dirty,spent:today}=await api('changes');spent=today
+  const {dirty,spent:today}=await api('changes');if(spent!==today){spent=today;inspector()}
   for(const id of dirty)if(!pendingQueries.has(id))loadQuota(id)
   const interval=runs.some(r=>r.status==='running')?30000:60000
   for(const id of Object.keys(nextQuota))if(Date.now()-nextQuota[id]>interval&&!pendingQueries.has(id)){loadQuota(id);break}
@@ -573,7 +576,7 @@ async function loadQuota(id){
   target.className=data.error||data.available===false?'warn':''
   if(id==='deepseek'){target.dataset.amount=data.balances?target.textContent:'';maskAmounts()}
   target.title=data.checked?'更新于 '+new Date(data.checked*1000).toLocaleTimeString():''
-  if(!current)syncPlan()
+  if(!current)syncPlan();else inspector()
 }
 async function refreshQuotas(){
   const b=$('#refreshQuota')
@@ -617,8 +620,8 @@ async function init(){
   })
   $('#search').oninput=historyList
   $('#goal').oninput=()=>{clearTimeout(debounce);debounce=setTimeout(syncPlan,300)}
-  $('#important').onchange=syncPlan
-  $('#size').onchange=syncPlan
+  $('#size').onchange=()=>{if($('#size').value==='save')$('#important').checked=false;syncPlan()}
+  $('#important').onchange=()=>{if($('#important').checked&&$('#size').value==='save')$('#size').value='auto';syncPlan()}
   await setupSpaces()
   await syncPlan()
   dialog.onclick=e=>{if(e.target===dialog)dialog.close()}
