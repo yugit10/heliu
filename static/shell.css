@@ -30,3 +30,22 @@
 .taskEntry .more{padding:4px;opacity:.45;letter-spacing:1px;background:none;border:0}
 .taskEntry:hover .more,.taskEntry .more:focus{opacity:1}
 .taskline.selected{outline:1px solid #3ba889;outline-offset:-2px}
+@media(min-width:851px){#sidebar{width:var(--rail,235px)}body:not(.compact):not(.reading) main{margin-left:var(--rail,235px)}
+.grip{position:absolute;inset:0 -4px 0 auto;width:8px;cursor:ew-resize;touch-action:none}.grip:hover{background:#827ae433}}
+.reading :is(#sidebar,header,#overview,#workflow,#inspector,#result .section-head>:not(#readMode)){display:none}
+.reading main{margin:0}.reading .content{max-width:850px;margin:auto}
+.reading #result .section-head{justify-content:flex-end;position:sticky;top:0;z-index:3}
+#readMode{background:var(--soft);color:var(--accent)}
+.dark{color-scheme:dark;--ink:#e2e4ed;--border:#363a4c;--muted:#a5adc4;--soft:#323150;--accent:#b8aeff;--green:#72ddba;background:#171924}
+.dark :is(body,main,header,aside,#inspector,dialog,dialog.config,#settings-nav,.dialog-head,.bottom,.composer,.board,.paper,.summary-row,.memcard,.taskline,.feeditem,.event,.weekly,.node,.taskEntry,.reader,.outline,textarea,select,input,pre,.hljs,.version,.statcard,.source,.costs,.codebar,.settings-link,.actions #size,.cite){background:#202331;color:var(--ink);border-color:var(--border)}
+.dark :is(body,main,#desk,.content,#panel){background:#171924}
+.dark :is(.quiet,.icon,summary,.taskline span,.goal,.hint,.history-item,nav button,.paper p,.paper li,.paper h2,.paper h3,.paper h1,.paper td,.paper strong,.legend,.node b,.section-head,.subtitle,.important,.brand,.quickline,.project-picker button,#settings-nav button,header b,.quotas button,.quotas span,.quotas b,#workflow summary,.summaryDetails summary){color:var(--ink)}
+.dark :is(.badge,.thread-note,.paper :is(th,code,blockquote),.node-foot,.event,.source,.history-item.active,button:hover,.trend,.metric,.acceptBox,.row.filters){background:#30354a;color:#d7d9f5}
+.dark .primary,.dark .primary:hover{color:#fff;background:#6557de}
+.dark .error{background:#41242b;color:#ffb5b9}.dark #goal,.dark #accept{background:transparent}
+.section-head{flex-wrap:wrap}
+.dark #sidebar :is(nav button,.settings-link,.history-label,.history-item),.dark #desk .remember,.dark #sidebar summary{color:#c4cae1}
+.dark .shell header .quotas button,.dark #compose .actions .cite,.dark #sidebar #inboxCount{background:#323649;color:var(--ink)}
+.dark .shell header .quotas button b,.dark .shell header .quotas button span{color:var(--ink)}
+.dark #sidebar :is(button:hover,button.active),.dark #panel :is(.memcard,.summary-row,select,input,textarea,.taskline){background:#292e40;color:var(--ink)}
+.dark #inspector :is(.feeditem,.costs,.feeditem b,.feeditem small){background:#252939;color:var(--ink)}

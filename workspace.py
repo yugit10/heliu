@@ -48,3 +48,26 @@ def register(app,engine,payload):
     def search():
         from itertools import islice
         return jsonify(list(islice(find(engine.path,checked(payload().get("q"),100)),50)))
+
+    with closing(sqlite3.connect(engine.path)) as db,db:
+        db.execute("CREATE TABLE IF NOT EXISTS desktop(key TEXT PRIMARY KEY, body TEXT)")
+
+    @app.route("/api/desktop",methods=["GET","POST"])
+    def desktop():
+        with closing(sqlite3.connect(engine.path)) as db,db:
+            if request.method=="GET":
+                return jsonify({k:json.loads(v) for k,v in db.execute("SELECT key,body FROM desktop")})
+            obj=payload()
+            key=checked(obj.get("key"),50)
+            value=obj.get("value")
+            if not isinstance(value,dict):raise ValueError("设置格式错误")
+            if key=="prefs":
+                value={k:v for k,v in value.items() if k in ("theme","width","mask","compact","alerts","project") and type(v) in (bool,int,str)}
+            elif key.startswith("draft:"):
+                value={k:v for k,v in value.items() if k in ("goal","accept","important","economy","size","remember","compactInput","extract") and type(v) in (str,bool)}
+                if not (value.get("goal") or value.get("accept")):
+                    db.execute("DELETE FROM desktop WHERE key=?",(key,))
+                    return jsonify(ok=True)
+            else:raise ValueError("未知设置")
+            db.execute("INSERT OR REPLACE INTO desktop VALUES (?,?)",(key,json.dumps(value,ensure_ascii=False)))
+            return jsonify(ok=True)

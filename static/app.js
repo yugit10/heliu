@@ -170,6 +170,8 @@ function render(){
       more.dataset.key='final';bar.append(more)
     }
     if(!demo)bar.append(localButton('成果工作区',()=>libraryView(),'primary'))
+    const read=localButton('专注阅读',()=>reading(!document.body.classList.contains('reading')),'quiet')
+    read.id='readMode';bar.append(read)
     result.append(bar,markdown(chosen(r.steps.final)))
   }else if(r.status==='stopped'){
     result.append(el('p','','任务已停止。继续时将保留已完成的成果。'))
@@ -207,7 +209,7 @@ function modal(title){
   if(!dialog.open)dialog.showModal()
   panel.scrollTop=0
 }
-const pages={models:['模型与密钥','plug'],limits:['分工与额度','sliders'],team:['团队角色','users'],privacy:['数据与隐私','monitor'],help:['使用指南','book']}
+const pages={appearance:['外观与通知','monitor'],models:['模型与密钥','plug'],limits:['分工与额度','sliders'],team:['团队角色','users'],privacy:['数据与隐私','monitor'],help:['使用指南','book']}
 function settingsPage(id){
   modal('设置')
   dialog.classList.add('config')
@@ -219,21 +221,21 @@ function settingsPage(id){
     if(key===id)link.setAttribute('aria-current','page')
     nav.append(link)
   }
-  nav.append(el('small','','合流　v1.3.0'))
+  nav.append(el('small','','合流　v1.4.0'))
   panel.append(el('h2','subtitle',pages[id][0]))
 }
 function privacy(){
   settingsPage('privacy')
   panel.append(markdown('## 本机存储\n任务和上游成果以明文存放在 .local/runs.sqlite。删除任务只影响本机的合流记录。团队配置、额度策略和反重力模型列表在 .local 目录中。\n## 密钥保护\n勾选加密保存后，只有当前 Windows 用户的本机环境可解密。可在「模型与密钥」清除。环境变量需在系统中单独管理。\n## 跨服务传递\n目标、角色和所需的上游资料会传给参与该步的服务商。调用上限为 0 的渠道不参与新任务。CLI 可能另存历史，反重力通过进程参数接收指令。\n## 额度查询\n打开应用时和每 30–60 秒查询已配置渠道的用量。只查询账户数据，不发起生成任务。'))
   const row=el('label','remember'),toggle=el('input')
-  toggle.type='checkbox';toggle.checked=localStorage.getItem('mask')==='1'
-  toggle.onchange=()=>{localStorage.setItem('mask',toggle.checked?'1':'0');maskAmounts()}
+  toggle.type='checkbox';toggle.checked=ui.mask
+  toggle.onchange=()=>{ui.mask=toggle.checked;saveUi()}
   row.append(toggle,document.createTextNode('在顶部隐藏 DeepSeek 余额数值'))
   panel.append(row)
 }
 function maskAmounts(){
   const target=$('#q-deepseek')
-  if(target.dataset.amount)target.textContent=localStorage.getItem('mask')==='1'?'••••':target.dataset.amount
+  if(target.dataset.amount)target.textContent=ui.mask?'••••':target.dataset.amount
 }
 function teamForm(focus){
   settingsPage('team')
@@ -403,6 +405,7 @@ function download(){
   setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 function navigate(r){
+  reading(false)
   serial++
   $('#workflow').open=false
   document.body.classList.remove('peek')
@@ -458,9 +461,10 @@ async function confirmStart(trial=false){
 }
 async function act(b){
   const action=b.dataset.act
-  if(b.dataset.template){dialog.close();navigate(null);$('#goal').value=templates[+b.dataset.template];await syncPlan();$('#goal').focus();return}
+  if(b.dataset.template){dialog.close();navigate(null);$('#goal').value=templates[+b.dataset.template];scheduleDraft();await syncPlan();$('#goal').focus();return}
   if(action!=='menu')document.body.classList.remove('expanded')
   switch(action){
+    case 'appearance':appearance();break
     case 'sources':sourceMenu();break
     case 'samples':sampleMenu();break
     case 'inspector':toggleInspector();break
@@ -473,7 +477,7 @@ async function act(b){
     case 'writeNote':await vaultPanel(current);break
     case 'memories':await memories();break
     case 'pin':memoryForm(null,current);break
-    case 'menu':document.body.classList.toggle(matchMedia('(max-width: 850px)').matches?'expanded':'compact');break
+    case 'menu':if(matchMedia('(max-width: 850px)').matches)document.body.classList.toggle('expanded');else{ui.compact=!ui.compact;saveUi()}break
     case 'search':palette();break
     case 'help':help();break
     case 'models':case 'settings':models();break
@@ -525,14 +529,14 @@ async function act(b){
     }
     case 'close':dialog.close();break
     case 'new':navigate(null);$('#goal').focus();break
-    case 'reuse':$('#goal').value=current.goal;navigate(null);$('#goal').focus();break
+    case 'reuse':$('#goal').value=current.goal;scheduleDraft();navigate(null);$('#goal').focus();break
     case 'example':navigate(config.example);break
     case 'open':navigate(await api('runs/'+b.dataset.id));break
     case 'step':if(current)await stepDetail(b.dataset.key);else teamForm((preview?.steps||config.steps)[b.dataset.key].role);break
     case 'start':await confirmStart();break
     case 'confirm':{
       const created=await api('runs',confirmed)
-      if(!confirmed.trial){$('#goal').value='';$('#accept').value='';noteClips.clear();picked.clear();omitted.clear();useMemory=true}
+      if(!confirmed.trial){$('#goal').value='';$('#accept').value='';noteClips.clear();picked.clear();omitted.clear();useMemory=true;await flushDraft()}
       navigate(created);await refresh();break
     }
     case 'stop':case 'resume':await update(action);break
@@ -547,7 +551,7 @@ async function refresh(){
   const token=serial
   const list=await api('runs')
   if(token!==serial)return
-  runs=list;historyList()
+  checkAlerts(list);runs=list;historyList()
   updateQuotas()
   if(current&&['running','waiting'].includes(current.status)){
     const next=await api('runs/'+current.id)
@@ -640,6 +644,7 @@ async function init(){
   $('#goal').oninput=()=>{clearTimeout(debounce);debounce=setTimeout(syncPlan,300)}
   $('#size').onchange=()=>{if($('#size').value==='save')$('#important').checked=false;syncPlan()}
   $('#important').onchange=()=>{if($('#important').checked&&$('#size').value==='save')$('#size').value='auto';syncPlan()}
+  await restoreUi()
   await setupSpaces()
   await syncPlan()
   dialog.onclick=e=>{if(e.target===dialog)dialog.close()}

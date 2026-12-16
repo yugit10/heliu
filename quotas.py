@@ -38,7 +38,7 @@ def codex():
         timer = threading.Timer(26, proc.stdin.close)
         timer.start()
         try:
-            request(dict(id=1, method="initialize", params=dict(clientInfo=dict(name="heliu", version="1.3.0"))))
+            request(dict(id=1, method="initialize", params=dict(clientInfo=dict(name="heliu", version="1.4.0"))))
             request(dict(method="initialized"))
             result = request(dict(id=2, method="account/rateLimits/read", params={}))
             record = result["rateLimits"]

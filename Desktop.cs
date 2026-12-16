@@ -9,7 +9,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Web.WebView2.Core;
 [assembly: System.Reflection.AssemblyProduct("合流")]
 [assembly: System.Reflection.AssemblyTitle("合流 · 多智能体协作台")]
-[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
 
 sealed class Desktop : Form {
     readonly string root = AppDomain.CurrentDomain.BaseDirectory;
@@ -19,6 +19,8 @@ sealed class Desktop : Form {
     int paintTicket;
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr handle);
     readonly Label splash = new Label();
+    readonly NotifyIcon tray=new NotifyIcon();
+    string LayoutPath {get{return Path.Combine(root,@"..\.local\window.txt");}}
     Process server;
     bool exiting;
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
@@ -46,6 +48,19 @@ sealed class Desktop : Form {
         using(var g=Graphics.FromHwnd(IntPtr.Zero)){scale=g.DpiX/96.0;}
         Size=new Size(Math.Min((int)(1350*scale),area.Width-40),Math.Min((int)(900*scale),area.Height-40));
         MinimumSize=new Size(760,540);
+        try{
+            var a=Array.ConvertAll(File.ReadAllText(LayoutPath).Split(','),Int32.Parse);
+            var rect=new Rectangle(a[0],a[1],a[2],a[3]);
+            var desktop=Screen.FromRectangle(rect).WorkingArea;
+            if(rect.Width>=760 && rect.Height>=540 && desktop.Contains(rect)){
+                StartPosition=FormStartPosition.Manual;
+                Bounds=rect;
+            }
+            if(a.Length>4 && a[4]==1)WindowState=FormWindowState.Maximized;
+        }catch(Exception){}
+        tray.Icon=Icon;
+        tray.BalloonTipClicked+=(s,e)=>{if(IsIconic(Handle))WindowState=FormWindowState.Normal;Activate();};
+        tray.BalloonTipClosed+=(s,e)=>tray.Visible=false;
         BackColor=Color.White;
         splash.Text="正在启动合流…";
         splash.Font=new Font("Microsoft YaHei UI",12);
@@ -141,6 +156,12 @@ sealed class Desktop : Form {
             cookie.IsHttpOnly=true;
             cookie.SameSite=CoreWebView2CookieSameSiteKind.Strict;
             cm.AddOrUpdateCookie(cookie);
+            web.WebMessageReceived+=(s,e)=>{
+                if(!exiting && ActiveForm!=this && e.Source.StartsWith(origin+"/",StringComparison.Ordinal) && e.WebMessageAsJson=="\"finished\""){
+                    tray.Visible=true;
+                    tray.ShowBalloonTip(6000,"合流","任务已完成或需要处理，点击查看。",ToolTipIcon.Info);
+                }
+            };
             web.NavigationStarting+=(s,e)=>{e.Cancel=!e.Uri.StartsWith(origin+"/",StringComparison.Ordinal);};
             web.NewWindowRequested+=(s,e)=>{e.Handled=true;};
             web.ProcessFailed+=(s,e)=>{
@@ -170,6 +191,8 @@ sealed class Desktop : Form {
             if(!Enabled)return;
             Enabled=false;
             try{
+                await web.ExecuteScriptAsync("if(typeof flushDraft==='function')flushDraft()");
+                for(int i=0;i<25 && await web.ExecuteScriptAsync("typeof window.draftsSaved==='undefined' || window.draftsSaved")=="false";i++)await System.Threading.Tasks.Task.Delay(40);
                 var active=await web.ExecuteScriptAsync("runs.some(r=>r.status==='running'||r.status==='waiting')");
                 if(active=="true" && MessageBox.Show("还有进行中的任务。关闭会停止执行，已完成的步骤会保留。确定关闭？",Text,MessageBoxButtons.YesNo)!=DialogResult.Yes){Enabled=true;return;}
             }catch(Exception){}
@@ -178,6 +201,11 @@ sealed class Desktop : Form {
             return;
         }
         exiting=true;
+        tray.Dispose();
+        try{
+            var r=WindowState==FormWindowState.Normal?Bounds:RestoreBounds;
+            File.WriteAllText(LayoutPath,String.Join(",",r.X,r.Y,r.Width,r.Height,WindowState==FormWindowState.Maximized?1:0));
+        }catch(Exception){}
         if(controller!=null){
             try{controller.Close();}catch(COMException){}
             controller=null;

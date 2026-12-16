@@ -5,27 +5,28 @@ async function setupSpaces(){
   globalTeam=roles;globalSettings=config.settings
   projectList=await api('projects')
   $('#projectPick').onchange=e=>switchSpace(e.target.value)
-  switchSpace(localStorage.getItem('lastSpace')||'',true)
+  switchSpace(ui.project||'',true)
 }
 function switchSpace(id,initial=false){
-  if(!initial)drafts.set(space?.id||'',requestBody())
+  if(!initial){flushDraft();drafts.set(scopeId(),{...requestBody(),goal:$('#goal').value,accept:$('#accept').value})}
   space=projectList.find(p=>p.id===id)||null
   const menu=$('#projectPick')
   menu.replaceChildren(new Option('个人工作区',''))
   for(const p of projectList)menu.append(new Option(p.name,p.id))
   menu.value=space?.id||''
-  localStorage.setItem('lastSpace',menu.value)
+  ui.project=menu.value;if(!initial)saveUi()
   roles=space?.roles||globalTeam
   config.settings=space?.settings||globalSettings
   noteClips.clear();picked.clear();omitted.clear();preview=null;useMemory=true
-  if(!initial){
+  {
     const draft=drafts.get(menu.value)
     $('#accept').value=draft?.accept||''
     $('#goal').value=draft?.goal||'';$('#search').value='';$('#important').checked=!!draft?.important
     $('#size').value=draft?.economy?'save':draft?.size||'auto'
     omitted=new Set(draft?.omit||[])
     picked=new Set((draft?.files||[]).filter(k=>space?.files[k]));useMemory=draft?.remember??true
-    navigate(null)
+    $('.acceptBox').open=!!draft?.accept
+    if(!initial)navigate(null)
   }
   api('vault?project='+scopeId()).catch(()=>{})
   renderSources()
