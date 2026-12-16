@@ -5,14 +5,17 @@
 <title>合流 · 多智能体协作台</title>
 <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css">
+<script src="/static/projects.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>
 <body>
 <div class="shell">
 <aside id="sidebar">
   <div class="brand"><img src="/static/logo.svg" alt="">合流<span>HELIU</span><button data-act="menu" aria-label="关闭导航" class="icon mobile" data-icon="close"></button></div>
+  <div class="project-picker"><select id="projectPick" aria-label="切换项目"><option value="">个人工作区</option></select><button data-act="space" class="icon" data-icon="plus" title="新建项目" aria-label="新建项目"></button></div>
   <button class="primary add" data-act="new" data-icon="plus">新建任务</button>
   <nav>
+    <button data-act="library" data-icon="file">项目资料与记忆</button>
     <button data-act="inbox" data-icon="clock">待处理<span id="inboxCount">0</span></button>
     <button data-act="example" data-icon="book">协作示例</button>
   </nav>
@@ -39,6 +42,7 @@
       <h1>今天，想让团队完成什么？</h1>
       <div class="composer">
         <textarea id="goal" rows="3" maxlength="12000" aria-label="任务目标" placeholder="描述你的目标、背景和交付要求，团队将自动分工、交叉审阅并汇总结果…"></textarea>
+        <div id="citations" hidden></div>
         <div class="actions">
           <button data-act="team" id="faces"></button>
           <button data-act="limits" id="strategy" class="quiet"></button>

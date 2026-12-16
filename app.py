@@ -7,6 +7,7 @@ from werkzeug.exceptions import HTTPException
 
 import providers
 import routing
+import projects
 from quotas import Quotas
 from engine import Engine
 from example import example
@@ -58,6 +59,7 @@ def create_app(db_path=None, invoke=providers.invoke):
         providers.restore()
     engine = Engine(db_path, invoke)
     quotas = Quotas()
+    spaces = projects.register(app,db_path,payload,validate_roles)
     engine.on_call = quotas.invalidate
     app.extensions["engine"] = engine
     token = os.getenv("HELIU_SESSION")
@@ -118,7 +120,14 @@ def create_app(db_path=None, invoke=providers.invoke):
 
     @app.post("/api/settings")
     def settings():
-        p = routing.policy(payload())
+        obj=payload()
+        p = routing.policy(obj)
+        if obj.get("project"):
+            with spaces.lock:
+                space=spaces.get(field(obj["project"],32))
+                space["settings"]=p
+                spaces.save(space)
+            return jsonify(p)
         if prefs:
             (prefs.parent / "limits.json").write_text(json.dumps(p), encoding="utf-8")
         return jsonify(p)
@@ -129,7 +138,14 @@ def create_app(db_path=None, invoke=providers.invoke):
 
     @app.post("/api/team")
     def team():
-        roles = validate_roles(payload())
+        obj=payload()
+        if obj.get("project"):
+            with spaces.lock:
+                p=spaces.get(field(obj["project"],32))
+                p["roles"]=validate_roles(obj["roles"])
+                spaces.save(p)
+            return jsonify(ok=True)
+        roles = validate_roles(obj)
         if prefs:
             prefs.write_text(json.dumps(roles, ensure_ascii=False), encoding="utf-8")
         return jsonify(ok=True)
@@ -160,6 +176,9 @@ def create_app(db_path=None, invoke=providers.invoke):
         obj = payload()
         goal = field(obj.get("goal"), 12000)
         roles = validate_roles(obj.get("roles"))
+        snapshot=spaces.snapshot(obj)
+        if len(snapshot.get("context",""))+len(goal)>19000:
+            raise ValueError("任务与项目资料合计超过 19000 字，请缩短。")
         options=quotas.options()
         options["deepseek"]["spent"]=engine.ledger.today()/1e6
         p = routing.prepare(goal, roles, obj.get("settings", {}), options, obj.get("important") is True, obj.get("size","auto"))
@@ -168,10 +187,10 @@ def create_app(db_path=None, invoke=providers.invoke):
         if not plan:
             raise ValueError("可用渠道的调用上限或余额不足，请配置密钥或调整额度。")
         if request.path == "/api/preview":
-            return jsonify(plan=plan, routing=p, steps=steps)
+            return jsonify(plan=plan, routing=p, steps=steps, sources=snapshot.get("sources",[]),memoryUsed=snapshot.get("memoryUsed",False))
         if "plan" in obj and plan != obj["plan"]:
             raise ValueError("模型状态已变化，请重新核对分工。")
-        return jsonify(engine.start(goal, roles, p)), 201
+        return jsonify(engine.start(goal, roles, p, snapshot)), 201
 
     @app.get("/api/runs/<rid>")
     def get(rid):

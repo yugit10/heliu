@@ -68,7 +68,7 @@ function defaults(){
 }
 function provider(id){return config.providers[id]?.name||({manual:'历史接力',dsh:'DSH',example:'离线示例'}[id]||'待分配')}
 function requestBody(){
-  return {goal:$('#goal').value.trim(),size:$('#size').value,roles,settings:config.settings,important:$('#important').checked}
+  return {project:space?.id,files:[...picked],remember:useMemory,goal:$('#goal').value.trim(),size:$('#size').value,roles,settings:config.settings,important:$('#important').checked}
 }
 async function syncPlan(){
   const n=++previewId, obj=requestBody()
@@ -81,10 +81,10 @@ async function syncPlan(){
 }
 function badge(status){return el('span','badge '+status,statusText[status])}
 function historyList(){
-  $('#inboxCount').textContent=runs.filter(r=>r.attention).length
+  $('#inboxCount').textContent=runs.filter(r=>r.attention&&(r.project||null)===(space?.id||null)).length
   const history=$('#history'), q=$('#search').value.trim().toLowerCase()
   history.replaceChildren()
-  for(const r of runs.filter(r=>r.goal.toLowerCase().includes(q))){
+  for(const r of runs.filter(r=>(r.project||null)===(space?.id||null)&&r.goal.toLowerCase().includes(q))){
     const b=button('','open',null,'history-item '+(r.id===current?.id?'active':''))
     b.dataset.id=r.id
     b.title=r.goal+' · '+statusText[r.status]
@@ -145,6 +145,7 @@ function render(){
     if(!demo){const del=button('','delete','trash','icon');del.title='删除任务';head.append(del)}
   }
   $('#overview').replaceChildren(head,el('p','goal',r.goal))
+  if(r.project)$('#overview').append(el('p','hint',contextSummary(r)))
   if(r.discussion?.length||r.notice){
     const info=el('div','thread-note')
     for(const [i,d] of (r.discussion||[]).entries()){
@@ -165,6 +166,7 @@ function render(){
   if(r.status==='done'){
     const bar=el('div','section-head')
     bar.append(el('h2','','最终成果'),el('div','spacer'),button('复制','copy','copy'),button('导出记录','export','download','outline'))
+    if(space&&r.project===space.id)bar.append(button('记为决策','pin','book','quiet'))
     if(r.acceptance)bar.append(el('span','badge '+(r.acceptance==='已验收'?'done':'waiting'),'主编 · '+r.acceptance))
     result.append(bar,markdown(r.steps.final.output))
   }else if(r.status==='stopped'){
@@ -215,7 +217,7 @@ function settingsPage(id){
     if(key===id)link.setAttribute('aria-current','page')
     nav.append(link)
   }
-  nav.append(el('small','','合流　v0.4.0'))
+  nav.append(el('small','','合流　v0.5.0'))
   panel.append(el('h2','subtitle',pages[id][0]))
 }
 function privacy(){
@@ -269,8 +271,9 @@ function teamForm(focus){
         if(!r[k])return notify('请完整填写角色信息')
       }
     }
-    try{await api('team',next)}catch(err){notify(err.message);return}
+    try{await api('team',space?{project:space.id,roles:next}:next)}catch(err){notify(err.message);return}
     roles=next
+    if(space)space.roles=next;else globalTeam=next
     dialog.close();await syncPlan();notify('团队已保存，下次发起任务时生效')
   }
   panel.append(form)
@@ -411,14 +414,15 @@ async function confirmStart(trial=false){
   const obj=requestBody()
   if(trial){
     if(!config.providers.deepseek.ready)return notify('请先保存 DeepSeek 官方密钥')
-    obj.size='full';obj.important=false
+    obj.files=[];obj.remember=false;obj.roles=defaults();obj.size='full';obj.important=false
     obj.goal='三家自动联调 · 24 人分为 4 组，线下读书会只有 30 分钟，无网且不能花钱。原方案是 5 分钟签到、12 分钟在线视频、每组展示 4 分钟、3 分钟总结。算清超时量，给出离线且每组都能展示的 30 分钟安排和验收条件。只使用文字，每步不超过 180 字。'
     obj.settings={...config.settings,rounds:0,mode:'通用',limits:{codex:2,agy:2,deepseek:2,claude:0},total:6}
   }
   if(!obj.goal){$('#goal').focus();notify('先写下你想完成的任务');return}
-  const {plan,routing,steps:planned}=await api('preview',obj)
+  const {plan,routing,steps:planned,sources,memoryUsed}=await api('preview',obj)
   confirmed={...obj,plan,trial}
   modal(trial?'确认三家联调':'确认协作 · '+routing.group+'任务')
+  if(space)panel.append(el('p','hint','项目 · '+[space.name,memoryUsed?'包含记忆':'不含记忆',...sources].join(' / ')))
   if(trial)panel.append(el('p','hint','用虚构读书会题目执行全流程，不使用 Claude。仅此次采用下列独立限额，不自动重试。'))
   for(const [key,cap] of Object.entries(routing.allowed)){
     const steps=Object.keys(plan).filter(k=>plan[k]===key)
@@ -435,6 +439,10 @@ async function act(b){
   if(b.dataset.template){$('#goal').value=templates[+b.dataset.template];await syncPlan();$('#goal').focus();return}
   if(action!=='menu')document.body.classList.remove('expanded')
   switch(action){
+    case 'space':projectForm();break
+    case 'library':library();break
+    case 'editSpace':projectForm(true);break
+    case 'pin':projectForm(true,current.goal.slice(0,120)+'\n'+current.steps.final.output);break
     case 'menu':document.body.classList.toggle(matchMedia('(max-width: 850px)').matches?'expanded':'compact');break
     case 'search':$('#search').hidden=!$('#search').hidden;$('#search').value='';historyList();$('#search').focus();break
     case 'help':help();break
@@ -455,7 +463,8 @@ async function act(b){
       const limits={}
       for(const k of Object.keys(config.providers))limits[k]=Number($('#cap-'+k).value)
       const moneySettings=Object.fromEntries(Object.keys(finance).map(k=>[k,Number($('#money-'+k).value)]))
-      config.settings=await api('settings',{...moneySettings,rounds:Number($('#rounds').value),mode:$('#mode').value,total:Number($('#total').value),limits})
+      config.settings=await api('settings',{project:space?.id,...moneySettings,rounds:Number($('#rounds').value),mode:$('#mode').value,total:Number($('#total').value),limits})
+      if(space)space.settings=config.settings;else globalSettings=config.settings
       dialog.close();await syncPlan();notify('分工策略已保存');break
     }
     case 'google':{
@@ -467,7 +476,7 @@ async function act(b){
     case 'team':teamForm();break
     case 'inbox':{
       modal('待处理')
-      for(const task of runs.filter(r=>r.attention)){
+      for(const task of runs.filter(r=>r.attention&&(r.project||null)===(space?.id||null))){
         const item=button('','open',null,'taskline')
         item.dataset.id=task.id
         item.append(badge(task.attention),el('span','',task.goal),icon('right'))
@@ -596,6 +605,7 @@ async function init(){
   $('#goal').oninput=()=>{clearTimeout(debounce);debounce=setTimeout(syncPlan,300)}
   $('#important').onchange=syncPlan
   $('#size').onchange=syncPlan
+  await setupSpaces()
   await syncPlan()
   dialog.onclick=e=>{if(e.target===dialog)dialog.close()}
   render()

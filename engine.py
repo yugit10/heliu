@@ -47,14 +47,15 @@ class Engine:
             rows = db.execute("""SELECT id,substr(json_extract(body,'$.goal'),1,64),
                 json_extract(body,'$.status'),json_extract(body,'$.created'),
                 (SELECT json_extract(value,'$.status') FROM json_each(body,'$.steps')
-                 WHERE json_extract(value,'$.status') IN ('failed','waiting') LIMIT 1)
+                 WHERE json_extract(value,'$.status') IN ('failed','waiting') LIMIT 1),json_extract(body,'$.project')
                 FROM runs ORDER BY 4 DESC""")
-            return [dict(id=i, goal=g, status=s, created=t, attention=a) for i, g, s, t, a in rows]
+            return [dict(id=i, goal=g, status=s, created=t, attention=a,project=p) for i, g, s, t, a,p in rows]
 
-    def start(self, goal, roles, routing=None):
+    def start(self, goal, roles, routing=None, snapshot=None):
         with self.lock:
             run = dict(id=uuid.uuid4().hex, goal=goal, roles=deepcopy(roles),
                        steps=new_steps((routing or {}).get("shape")), created=time.time(), status="running")
+            run.update(snapshot or {})
             if routing:
                 run["routing"] = deepcopy(routing)
                 if not allocate(run["routing"], run["steps"]):
