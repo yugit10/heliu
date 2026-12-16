@@ -49,3 +49,33 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(self.c.post("/api/memory/import",json=dict(items=rows)).json["count"],1)
         self.assertFalse(self.mem.select("","测试"))
         self.assertFalse(self.mem.rows(self.b))
+
+    def test_conflict_and_ranking(self):
+        first=self.mem.save(self.a,dict(text="采用甲系统",topic="选型",status="实际验证"))
+        second=self.mem.save(self.a,dict(text="采用乙系统",topic="选型",status="用户确认"))
+        self.assertEqual(second["status"],"存在争议")
+        self.assertEqual(self.mem.select(self.a,"介绍选型")[0]["id"],first["id"])
+        self.mem.save(self.a,dict(second,status="用户确认",replace=[first["id"]]))
+        self.assertEqual(self.mem.select(self.a,"介绍选型")[0]["id"],second["id"])
+        self.assertFalse(self.mem.select(self.a,"不相关问题"))
+
+    def test_vault(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder).resolve()
+            (root/".obsidian").mkdir()
+            (root/"sample.md").write_text("虚拟海洋观测",encoding="utf8")
+            (root/".obsidian"/"skip.md").write_text("虚拟海洋观测",encoding="utf8")
+            def post(**data):
+                return self.c.post("/api/vault",json=dict(project=self.a,**data))
+            self.assertEqual(post(action="connect",path=str(root)).status_code,200)
+            result=post(action="search",query="海洋").json
+            self.assertEqual(len(result["results"]),1)
+            clip=result["results"][0]
+            from workflow import ROLES
+            roles={k:dict(r,provider="codex") for k,r in ROLES.items()}
+            wrong=self.c.post("/api/preview",json=dict(goal="示例",project=self.b,notes=[clip["id"]],roles=roles))
+            self.assertEqual(wrong.status_code,400)
+            self.assertEqual(post(action="write",title="示例",text="写入").status_code,400)
+            r=post(action="write",title="示例",text="合流草稿",confirm=str(root))
+            self.assertIn("合流草稿",(root/r.json["file"]).read_text(encoding="utf8"))
+            self.assertEqual((root/"sample.md").read_text(encoding="utf8"),"虚拟海洋观测")

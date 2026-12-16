@@ -17,7 +17,7 @@ function switchSpace(id,initial=false){
   localStorage.setItem('lastSpace',menu.value)
   roles=space?.roles||globalTeam
   config.settings=space?.settings||globalSettings
-  picked.clear();omitted.clear();preview=null;useMemory=true
+  noteClips.clear();picked.clear();omitted.clear();preview=null;useMemory=true
   if(!initial){
     const draft=drafts.get(menu.value)
     $('#goal').value=draft?.goal||'';$('#search').value='';$('#important').checked=!!draft?.important
@@ -32,7 +32,8 @@ function renderSources(){
   const box=$('#citations')
   box.replaceChildren()
   const refs=preview?.references||[]
-  box.hidden=!space&&!refs.length&&!omitted.size&&useMemory
+  if(noteClips.size)box.append(button('笔记摘录 '+noteClips.size,'vault','book','source'))
+  box.hidden=!noteClips.size&&!space&&!refs.length&&!omitted.size&&useMemory
   if(refs.length||omitted.size||!useMemory)box.append(localButton('引用记忆 '+refs.length,()=>showReferences(refs,false),'source'))
   if(!space)return
   box.append(button(space.name,'library','file','source'))

@@ -55,7 +55,14 @@ async function memories(){
       if(m.run&&m.origin===project)row.append(localButton('来源任务',async()=>navigate(await api('runs/'+m.run)),'quiet'))
       if(m.origin===project){
         const change=async status=>{
-          await api('memory',{...m,status,project,shared:m.scope==='*'})
+          const replace=[]
+          if(status==='用户确认'&&m.status==='存在争议'){
+            const old=rows.filter(x=>x.scope===m.scope&&x.topic===m.topic&&states.slice(0,2).includes(x.status))
+            if(!confirm('以下旧记录将归档，改用当前条目？\n'+old.map(x=>x.text).join('\n')))return
+            replace.push(...old.map(x=>x.id).sort())
+          }
+          const saved=await api('memory',{...m,status,project,replace,shared:m.scope==='*'})
+          if(saved.status==='存在争议')notify('同一主题已有有效记录，请确认是否替换')
           await syncPlan();await memories()
         }
         if(pending(m))row.append(localButton('确认',()=>change('用户确认')),localButton('忽略',()=>change('已否决'),'quiet'))
@@ -91,9 +98,9 @@ function memoryForm(m=null,r=null){
   form.append(kind,status)
   const bar=el('div','row')
   bar.append(localButton('返回',()=>memories()),el('div','spacer'),localButton('保存记忆',async()=>{
-    await api('memory',{id:m?.id,updated:m?.updated,fromRun:r?.id,project:scopeId(),text:text.value,topic:topic.value,
+    const saved=await api('memory',{id:m?.id,updated:m?.updated,fromRun:r?.id,project:scopeId(),text:text.value,topic:topic.value,
       kind:kind.value,status:status.value,expires:date.value?new Date(date.value).getTime()/1000:0,shared:ck.checked})
-    await syncPlan();await memories();notify('已保存')
+    await syncPlan();await memories();notify(saved.status==='存在争议'?'同一主题已有有效记录，请审核后确认替换':'已保存')
   },'primary'))
   panel.append(form,topic,text,el('p','hint',(r?'已填入成果前 1600 字，请选留需要的部分。':'')+'可选到期时间。临时记忆默认一天后失效。'),date,label,bar)
 }
@@ -104,7 +111,7 @@ function showReferences(rows,readonly){
     const line=el('label','remember'),check=el('input')
     check.type='checkbox';check.checked=true;check.disabled=readonly
     check.onchange=()=>check.checked?choices.delete(m.id):choices.add(m.id)
-    line.append(check,el('span','',m.kind+' · '+m.source+'　'+m.text))
+    line.append(check,el('span','',m.kind+' · '+m.source+' · '+(m.reason||'已选')+'　'+m.text))
     panel.append(line)
   }
   if(readonly)return
@@ -113,4 +120,66 @@ function showReferences(rows,readonly){
     localButton('本次不引用',()=>{useMemory=false;dialog.close();return syncPlan()}),
     localButton('应用选择',()=>{omitted=choices;dialog.close();return syncPlan()},'primary'))
   panel.append(bar)
+}
+
+const noteClips=new Map()
+async function vaultPanel(run=null){
+  const project=scopeId()
+  modal('Obsidian · '+(space?.name||'个人工作区'))
+  dialog.classList.add('wide')
+  const line=el('div','row'),path=el('input')
+  path.placeholder='本机知识库的文件夹路径（含 .obsidian）'
+  line.append(path);panel.append(line)
+  const {root}=await api('vault?project='+project)
+  if(!line.isConnected)return
+  path.value=root;path.disabled=!!root
+  const post=data=>api('vault',{project,...data})
+  line.append(localButton(root?'断开连接':'连接文件夹',async()=>{
+    if(!root&&!path.value.trim())return notify('请填写文件夹路径')
+    await post({action:'connect',path:root?'':path.value.trim()})
+    noteClips.clear();await syncPlan();await vaultPanel(run)
+  }))
+  panel.append(el('p','hint','本机只读检索，每个工作区单独连接。首次搜索会建立临时索引，只向模型发送勾选的摘录。断开连接后历史任务的摘录仍保留。'))
+  if(!root)return
+  if(run){
+    const title=el('input'),body=el('textarea','reply')
+    title.value=run.goal.slice(0,80).replace(/\s+/g,' ');title.maxLength=100
+    body.rows=12;body.value=run.steps.final.output
+    panel.append(title,body,localButton('保存为新笔记',async()=>{
+      if(!confirm('确认在 '+root+' 的 inbox 目录新建一份 Markdown 草稿？不会覆盖原笔记。'))return
+      const {file}=await post({action:'write',confirm:root,title:title.value,text:body.value})
+      noteClips.clear();dialog.close();notify('已保存至 '+file)
+    },'primary'))
+    return
+  }
+  const bar=el('div','row'),input=el('input'),list=el('div'),selected=el('div','row wrap')
+  input.placeholder='搜索标题或正文';input.maxLength=120
+  function show(){
+    selected.replaceChildren()
+    for(const [key,m] of noteClips){
+      selected.append(localButton(m.name+' ×',()=>{noteClips.delete(key);show();list.replaceChildren();return syncPlan()},'source'))
+    }
+  }
+  async function search(refresh){
+    if(!input.value.trim())return notify('请输入搜索词')
+    list.replaceChildren(el('p','hint','正在本地检索…'))
+    const result=await post({action:'search',query:input.value,refresh})
+    if(!bar.isConnected)return
+    if(refresh){noteClips.clear();show();await syncPlan()}
+    list.replaceChildren(el('p','hint','索引 '+result.total+' 段 · '+result.results.length+' 条结果'+(result.limited?' · 已到索引上限，部分笔记未收录':'')))
+    for(const m of result.results){
+      const block=el('div','memcard'),title=el('label','remember'),ck=el('input')
+      ck.type='checkbox';ck.checked=noteClips.has(m.id)
+      ck.onchange=()=>{
+        if(ck.checked&&noteClips.size>=6){ck.checked=false;return notify('最多选 6 段')}
+        if(ck.checked)noteClips.set(m.id,m);else noteClips.delete(m.id)
+        show();syncPlan()
+      }
+      title.append(ck,el('b','',m.name))
+      block.append(title,el('p','',m.text));list.append(block)
+    }
+  }
+  bar.append(input,localButton('搜索',()=>search(false)),localButton('重建索引',()=>search(true)),button('完成','close','check','primary'))
+  input.onkeydown=e=>{if(e.key==='Enter')bar.querySelector('button').click()}
+  panel.append(bar,selected,list);show()
 }

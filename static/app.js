@@ -68,7 +68,7 @@ function defaults(){
 }
 function provider(id){return config.providers[id]?.name||({manual:'历史接力',dsh:'DSH',example:'离线示例'}[id]||'待分配')}
 function requestBody(){
-  return {omit:[...omitted],project:space?.id,files:[...picked],remember:useMemory,goal:$('#goal').value.trim(),size:$('#size').value==='save'?'quick':$('#size').value,economy:$('#size').value==='save',roles,settings:config.settings,important:$('#important').checked}
+  return {notes:[...noteClips.keys()],omit:[...omitted],project:space?.id,files:[...picked],remember:useMemory,goal:$('#goal').value.trim(),size:$('#size').value==='save'?'quick':$('#size').value,economy:$('#size').value==='save',roles,settings:config.settings,important:$('#important').checked}
 }
 async function syncPlan(){
   const n=++previewId, obj=requestBody()
@@ -172,7 +172,7 @@ function render(){
   if(r.status==='done'||r.side){
     const bar=el('div','section-head')
     bar.append(el('h2','','最终成果'),el('div','spacer'),button('复制','copy','copy'),button('导出记录','export','download','outline'))
-    if(!demo)bar.append(button('记为决策','pin','book','quiet'))
+    if(!demo)bar.append(button('记为决策','pin','book','quiet'),button('写入笔记','writeNote','file'))
     if(r.acceptance)bar.append(el('span','badge '+(r.acceptance==='已验收'?'done':'waiting'),'主编 · '+r.acceptance))
     if(r.routing){
       const more=button('追问与版本','step','redo','outline')
@@ -227,7 +227,7 @@ function settingsPage(id){
     if(key===id)link.setAttribute('aria-current','page')
     nav.append(link)
   }
-  nav.append(el('small','','合流　v0.8.0'))
+  nav.append(el('small','','合流　v0.9.0'))
   panel.append(el('h2','subtitle',pages[id][0]))
 }
 function privacy(){
@@ -425,7 +425,7 @@ async function confirmStart(trial=false){
   const obj=requestBody()
   if(trial){
     if(!config.providers.deepseek.ready)return notify('请先保存 DeepSeek 官方密钥')
-    obj.files=[];obj.remember=false;obj.roles=defaults();obj.size='full';obj.economy=false;obj.important=false
+    obj.files=[];obj.notes=[];obj.remember=false;obj.roles=defaults();obj.size='full';obj.economy=false;obj.important=false
     obj.goal='三家自动联调 · 24 人分为 4 组，线下读书会只有 30 分钟，无网且不能花钱。原方案是 5 分钟签到、12 分钟在线视频、每组展示 4 分钟、3 分钟总结。算清超时量，给出离线且每组都能展示的 30 分钟安排和验收条件。只使用文字，每步不超过 180 字。'
     obj.settings={...config.settings,rounds:0,mode:'通用',limits:{codex:2,agy:2,deepseek:2,claude:0},total:6}
   }
@@ -433,7 +433,8 @@ async function confirmStart(trial=false){
   const {plan,routing,steps:planned,sources,memoryUsed,references,digest}=await api('preview',obj)
   confirmed={...obj,plan,trial,digest}
   modal(trial?'确认三家联调':'确认协作 · '+routing.group+'任务')
-  if(space)panel.append(el('p','hint','项目 · '+[space.name,memoryUsed?'包含记忆':'不含记忆',...sources].join(' / ')))
+  if(space||sources.length)panel.append(el('p','hint','项目 · '+[space?.name||'个人工作区',memoryUsed?'包含记忆':'不含记忆',...sources].join(' / ')))
+  if(obj.notes.length)panel.append(el('p','hint','已选择 '+obj.notes.length+' 段 Obsidian 摘录。'))
   if(references.length){
     const details=el('details')
     details.append(el('summary','','发送 '+references.length+' 条已确认记忆'))
@@ -465,6 +466,8 @@ async function act(b){
     case 'space':projectForm();break
     case 'library':library();break
     case 'editSpace':projectForm(true);break
+    case 'vault':await vaultPanel();break
+    case 'writeNote':await vaultPanel(current);break
     case 'memories':await memories();break
     case 'pin':memoryForm(null,current);break
     case 'menu':document.body.classList.toggle(matchMedia('(max-width: 850px)').matches?'expanded':'compact');break

@@ -18,6 +18,16 @@ def normalized(s):
     return re.sub(r'[\s，。！？,.!?]+','',s.casefold())
 
 
+def tokens(text):
+    result=set()
+    for word in re.findall(r'[a-z0-9_]{2,}|[\u3400-\u9fff]+',text.lower()):
+        if not '\u3400'<=word[0]<='\u9fff':
+            result.add(word)
+        else:
+            result.update(word[i:i+2] for i in range(len(word)-1))
+    return result-{"我们","什么","如何","这个","一个","可以","需要","项目","任务","请你"}
+
+
 def state(row):
     if row["status"] in ACTIVE and row.get("expires") and row["expires"]<=time.time():
         return "已过期"
@@ -77,7 +87,16 @@ class Memory:
                         raise ValueError("已有相同内容的有效记忆")
             m.update(text=text,kind=kind,status=status,scope=scope,updated=now,expires=expires,
                      topic=checked(obj.get("topic",""),64,True))
+            conflicts=[x for x in rows if x["id"]!=m["id"] and x["scope"]==scope and m["topic"]
+                and normalized(x["topic"])==normalized(m["topic"]) and x["status"] in ACTIVE]
             with closing(sqlite3.connect(self.path)) as db,db:
+                if conflicts and status in ACTIVE:
+                    if sorted(x["id"] for x in conflicts)==obj.get("replace"):
+                        for x in conflicts:
+                            x.update(status="已归档",updated=now,replacedBy=m["id"])
+                            self.put(db,x)
+                    else:
+                        m.update(status="存在争议")
                 self.put(db,m)
             return m
 
@@ -101,7 +120,23 @@ class Memory:
                     break
 
     def select(self,pid,goal):
-        return [m for m in self.rows(pid) if m["status"] in ACTIVE][:5]
+        query=tokens(goal)
+        continuation=bool(re.search("上次|继续|接着",goal))
+        matches=[]
+        for m in self.rows(pid):
+            if m["status"] not in ACTIVE:continue
+            overlap=len(query & tokens(m["topic"]+" "+m["text"]))
+            weight=4 if m["kind"]=="偏好" else 3 if m["kind"]=="决策" else 0
+            if m["kind"]=="任务进度" and continuation:weight+=10
+            if not overlap and not weight:continue
+            reason="关键词匹配" if overlap else "接续进度" if weight>=10 else "常用"+m["kind"]
+            score=weight+overlap*5+1/(1+(time.time()-m["updated"])/86400)
+            matches.append((score,dict(m,reason=reason)))
+        selected=[]
+        for _,m in sorted(matches,key=lambda x:-x[0]):
+            if len(selected)<5 and sum(len(x["text"]) for x in selected)+len(m["text"])<=3200:
+                selected.append(m)
+        return selected
 
     def attach(self,obj,snapshot,goal):
         key=self.scope(obj.get("project"))

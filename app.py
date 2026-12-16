@@ -10,6 +10,7 @@ import routing
 import projects
 import workbench
 import memory
+import vault
 from quotas import Quotas
 from engine import Engine
 from example import example
@@ -62,6 +63,7 @@ def create_app(db_path=None, invoke=providers.invoke):
     engine = Engine(db_path, invoke)
     quotas = Quotas()
     spaces = projects.register(app,db_path,payload,validate_roles)
+    notes=vault.register(app,engine,spaces,payload)
     mem=memory.register(app,engine,spaces,payload)
     engine.on_call = quotas.invalidate
     app.extensions["engine"] = engine
@@ -192,6 +194,7 @@ def create_app(db_path=None, invoke=providers.invoke):
         goal = field(obj.get("goal"), 12000)
         roles = validate_roles(obj.get("roles"))
         snapshot=spaces.snapshot(obj)
+        notes.attach(obj,snapshot)
         mem.attach(obj,snapshot,goal)
         if len(snapshot.get("context",""))+len(goal)>19000:
             raise ValueError("任务与项目资料合计超过 19000 字，请缩短。")
