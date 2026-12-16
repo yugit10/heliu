@@ -30,7 +30,7 @@ class TestRouting(unittest.TestCase):
 
     def run_task(self, invoke, settings=None):
         c = create_app(self.db, invoke).test_client()
-        body = dict(roles=TEAM,goal="虚构场景",settings=settings or {})
+        body = dict(roles=TEAM,goal="虚构场景",size="full",settings=settings or {})
         preview = c.post("/api/preview",json=body).json
         self.assertIn("plan", preview)
         r = c.post("/api/runs", json=dict(body,plan=preview["plan"]))

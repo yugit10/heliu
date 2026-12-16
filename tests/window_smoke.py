@@ -1,0 +1,46 @@
+"""Offline rendering check for the same UI used by the desktop host. Requires Playwright and Edge."""
+from pathlib import Path
+import tempfile, sys, threading, logging
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from playwright.sync_api import sync_playwright, expect
+from werkzeug.serving import make_server
+import app, providers, quotas
+from unittest.mock import patch
+
+def mock_inference(role,prompt,stop):
+    return "测试输出 · "+role["provider"]
+
+def run():
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
+        providers.catalog=lambda:{k:dict(name=k,ready=True,note="offline") for k in ("codex","deepseek","agy","claude")}
+        quotas.Quotas.read=lambda self,name:dict(windows=[dict(label='每周',left=70)],checked=1800000000)
+        server=make_server('127.0.0.1',0,app.create_app(Path(folder)/'test.db',mock_inference),threaded=True)
+        logging.getLogger('werkzeug').setLevel(logging.ERROR)
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        browser=playwright.chromium.launch(channel="msedge",headless=True)
+        page=browser.new_page(viewport=dict(width=1370,height=880))
+        page.set_default_timeout(6500)
+        errors=[]
+        page.on("pageerror",lambda e:errors.append(str(e)))
+        page.goto('http://127.0.0.1:'+str(server.server_port))
+        page.wait_for_selector('#nodes .node')
+        page.fill('#goal','2加3等于几')
+        expect(page.locator('#nodes .node')).to_have_count(1)
+        page.click('#start')
+        page.click('[data-act="confirm"]')
+        page.wait_for_selector('#result article')
+        assert '测试输出' in page.inner_text('#result')
+        page.click('[data-act=new]')
+        page.keyboard.press('F2')
+        page.click('#settings-nav [data-act=limits]')
+        page.wait_for_selector('#money-taskCny')
+        page.keyboard.press("Escape")
+        page.fill('#goal','为科研小组设计实验')
+        expect(page.locator('#nodes .node')).to_have_count(6)
+        assert not errors,errors
+        print('Desktop UI offline smoke passed')
+        browser.close()
+        server.shutdown()
+
+if __name__=='__main__':
+    run()

@@ -36,7 +36,7 @@ def codex():
         timer = threading.Timer(26, proc.stdin.close)
         timer.start()
         try:
-            request(dict(id=1, method="initialize", params=dict(clientInfo=dict(name="heliu", version="0.2.0"))))
+            request(dict(id=1, method="initialize", params=dict(clientInfo=dict(name="heliu", version="0.3.0"))))
             request(dict(method="initialized"))
             result = request(dict(id=2, method="account/rateLimits/read", params={}))
             record = result["rateLimits"]
@@ -109,15 +109,20 @@ def google():
 class Quotas:
     def __init__(self):
         self.data = {}
+        self.dirty = set()
         self.fetchers = dict(codex=codex, agy=google, deepseek=deepseek)
         self.locks = {name:threading.Lock() for name in self.fetchers}
+
+    def invalidate(self, name):
+        self.dirty.add("agy" if name=="claude" else name)
 
     def read(self, name):
         with self.locks[name]:
             previous = self.data.get(name, {})
-            if time.time() - previous.get("checked",0) < 10:
+            if name not in self.dirty and time.time() - previous.get("checked",0) < 10:
                 return previous
             try:
+                self.dirty.discard(name)
                 item = self.fetchers[name]()
             except Exception:
                 item = dict(error="查询失败，请检查网络或登录")
@@ -130,6 +135,13 @@ class Quotas:
         for name,item in self.data.copy().items():
             if time.time() - item["checked"] > 300:
                 continue
+            if item.get("windows"):
+                options[name]["remaining"]=min(w["left"] for w in item["windows"])
+            if item.get("claude"):
+                options["claude"]["remaining"]=min(w["left"] for w in item["claude"])
+            for b in item.get("balances",[]):
+                if b.get("currency")=="CNY":
+                    options[name]["balance"]=float(b["total_balance"])
             if item.get("available") is False or item.get("error") == "密钥未通过验证":
                 options[name]["ready"] = False
             if any(w["left"]<=0 for w in item.get("claude", [])):

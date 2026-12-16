@@ -16,7 +16,7 @@ foreach ($file in 'Desktop.cs','quotas.py','static/app.js','CHANGELOG.md') {
 }
 $paths=@(Invoke-CheckedGit diff --cached --name-only --diff-filter=ACMR)
 foreach ($path in $paths) {
-    if ($path -notmatch '^(\.gitignore|[\w.-]+\.(md|py|ps1|cs)|requirements\.txt|static/[\w.-]+\.(html|css|js|svg)|tests/test_[\w]+\.py)$') {
+    if ($path -notmatch '^(\.gitignore|[\w.-]+\.(md|py|ps1|cs)|requirements\.txt|static/[\w.-]+\.(html|css|js|svg)|tests/(?:test_[\w]+|window_smoke)\.py)$') {
         throw "Review unexpected release file $path"
     }
 }

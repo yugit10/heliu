@@ -17,15 +17,28 @@ STEPS = [
 ]
 
 
-def new_steps():
+def new_steps(shape="full"):
     return {key: dict(title=title, role=role, needs=needs, status="pending", output="",
                       error="", started=None, ended=None)
-            for key, title, role, needs, _ in STEPS}
+            for key, title, role, needs, _ in definitions(shape)}
+
+
+def definitions(shape):
+    if shape=="quick":
+        return [("final","直接回答","editor",[],"直接完成目标，按要求给出结果。")]
+    if shape=="draft":
+        return [("work_b","起草内容","b",[],"按目标直接写出完整初稿。"),
+                ("final","复核定稿","editor",["work_b"],"独立检查初稿并修正后交付成品。")]
+    if shape=="compare":
+        return [("work_a","独立分析","a",[],"分析目标与约束，提交独立判断和依据。"),
+                ("work_b","独立方案","b",[],"独立给出可实施方案和验证条件。"),
+                ("final","对照汇总","editor",["work_a","work_b"],"比对两份独立答案，说明重要分歧并交付成品。")]
+    return STEPS
 
 
 def build_prompt(run, key):
     step = run["steps"][key]
-    action = next(item[4] for item in STEPS if item[0] == key)
+    action = next(item[4] for item in definitions(run.get("routing",{}).get("shape")) if item[0] == key)
     team = "\n".join(f'{code} · {person["name"]}：{person["brief"]}' for code, person in run["roles"].items())
     inputs = "\n\n".join(f'【{run["steps"][dep]["title"]}】\n{run["steps"][dep]["output"]}' for dep in step["needs"])
     return f"""你是协作团队的 {step['role']}。本轮只做「{step['title']}」。

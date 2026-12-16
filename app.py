@@ -58,6 +58,7 @@ def create_app(db_path=None, invoke=providers.invoke):
         providers.restore()
     engine = Engine(db_path, invoke)
     quotas = Quotas()
+    engine.on_call = quotas.invalidate
     app.extensions["engine"] = engine
     token = os.getenv("HELIU_SESSION")
 
@@ -145,6 +146,10 @@ def create_app(db_path=None, invoke=providers.invoke):
     def quota(name):
         return jsonify(quotas.read(name))
 
+    @app.get("/api/changes")
+    def changes():
+        return jsonify(dirty=list(quotas.dirty), spent=engine.ledger.today()/1e6)
+
     @app.get("/api/runs")
     def history():
         return jsonify(engine.history())
@@ -155,12 +160,15 @@ def create_app(db_path=None, invoke=providers.invoke):
         obj = payload()
         goal = field(obj.get("goal"), 12000)
         roles = validate_roles(obj.get("roles"))
-        p = routing.prepare(goal, roles, obj.get("settings", {}), quotas.options(), obj.get("important"))
-        plan = routing.allocate(p, new_steps())
+        options=quotas.options()
+        options["deepseek"]["spent"]=engine.ledger.today()/1e6
+        p = routing.prepare(goal, roles, obj.get("settings", {}), options, obj.get("important") is True, obj.get("size","auto"))
+        steps = new_steps(p["shape"])
+        plan = routing.allocate(p, steps)
         if not plan:
-            raise ValueError("可用渠道的调用上限不足六步，请配置密钥或调整额度。")
+            raise ValueError("可用渠道的调用上限或余额不足，请配置密钥或调整额度。")
         if request.path == "/api/preview":
-            return jsonify(plan=plan, routing=p)
+            return jsonify(plan=plan, routing=p, steps=steps)
         if "plan" in obj and plan != obj["plan"]:
             raise ValueError("模型状态已变化，请重新核对分工。")
         return jsonify(engine.start(goal, roles, p)), 201

@@ -7,7 +7,7 @@
 双击桌面「合流」或 `desktop-app\合流.exe`。保留项目目录和 desktop-app 目录的相对位置。按 F2 或点击左下角齿轮打开设置。
 
 - **模型与密钥**　使用已登录的 Codex 和反重力 CLI，在此输入 DeepSeek 官方 API 密钥，点击保存。默认由 Windows DPAPI 加密保存在当前用户的本机，也可取消勾选，仅在本次运行保留。支持 DEEPSEEK_API_KEY 环境变量。清除本机密钥不会清除环境变量。模型调用无需 DSH。
-- **分工与额度**　按目标关键词自动选择通用、开发、写作，或按团队偏好自定义。分工界面填的是每项任务允许的步骤尝试次数。每项有 6 步，可预留最多 2 次自动替补。0 表示禁用。设置对新任务生效。请以提交前的分工预览为准。
+- **分工与额度**　按目标关键词自动选择通用、开发、写作，或按团队偏好自定义。分工界面填的是每项任务允许的步骤尝试次数。根据任务难度使用 1、2、3、6 步，或手动指定规模。订阅降频线默认 20%，保留线默认 5%。DeepSeek 默认每项 0.5 元，每天 3 元。按 [Flash 高峰价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) 和最大输出保守预留，使用服务返回的 Token 用量计算估值。用量未知时保留预留，不能替代官方账单。0 表示禁用。设置对新任务生效。请以提交前的分工预览为准。
 - **团队角色**　编辑四个角色的名称和职责。模型偏好只在自定义策略下使用。一个角色执行与审阅时可以使用不同模型。
 - **数据与隐私**　查看存储和数据流向，可隐藏顶部余额数值。
 
@@ -25,7 +25,7 @@
 
 ## 余额、额度与验证
 
-顶部显示 [Codex 上限窗口](https://learn.chatgpt.com/docs/app-server)、[反重力模型组剩余额度](https://antigravity.google/docs/cli/commands/usage/) 和 [DeepSeek 官方余额](https://api-docs.deepseek.com/api/get-user-balance/)。启动、当前任务结束和每 5 分钟刷新，也可点击刷新。点击数值查看重置时间、充值和赠送余额。查询失败单独提示。最近 5 分钟内明确用尽的渠道会从新任务分配中排除。工具只报告账号实际提供的窗口，无法从百分比推算剩余对话次数。
+顶部显示 [Codex 上限窗口](https://learn.chatgpt.com/docs/app-server)、[反重力模型组剩余额度](https://antigravity.google/docs/cli/commands/usage/) 和 [DeepSeek 官方余额](https://api-docs.deepseek.com/api/get-user-balance/)。打开界面时、每个模型交付后、执行中约 30 秒及空闲约 60 秒刷新，也可点击刷新。点击数值查看重置时间、充值和赠送余额。查询失败单独提示。最近 5 分钟内明确用尽的渠道会从新任务分配中排除。工具只报告账号实际提供的窗口，无法从百分比推算剩余对话次数。
 
 「模型与密钥 → 三家联调」会预览一轮虚构读书会任务，确认后才执行。该次预览和任务使用独立限额，Codex、Gemini、DeepSeek 各两次，Claude 为零，不额外重试。DeepSeek [官方接口](https://api-docs.deepseek.com/api/create-chat-completion/) 按用量计费。日常任务应使用首页入口。
 

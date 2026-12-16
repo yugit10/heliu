@@ -48,7 +48,7 @@ def secret():
     return _key or os.getenv("DEEPSEEK_API_KEY")
 
 
-def deepseek(prompt):
+def deepseek(prompt, usage=None):
     token = secret()
     if not token:
         raise ValueError("请先在模型接入中填写 DeepSeek API 密钥")
@@ -59,7 +59,10 @@ def deepseek(prompt):
                                 headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
     try:
         with urllib.request.build_opener(NoRedirect()).open(req, timeout=300) as response:
-            content = json.load(response)["choices"][0]
+            packet = json.load(response)
+            if usage is not None:
+                usage.update({k:v for k,v in (packet.get("usage") or {}).items() if type(v) is int and v>=0})
+            content = packet["choices"][0]
             if content.get("finish_reason") != "stop":
                 raise ValueError
             return content["message"]["content"]
@@ -169,7 +172,7 @@ def invoke(role, prompt, stop):
         if stop.is_set():
             return ""
         if role["provider"] == "deepseek":
-            return deepseek(prompt)
+            return deepseek(prompt, role.get("_usage")) if "_usage" in role else deepseek(prompt)
         with tempfile.TemporaryDirectory(prefix="confluence-") as work:
             return run_cli(role, prompt, stop, work)
     finally:

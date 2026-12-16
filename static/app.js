@@ -68,12 +68,12 @@ function defaults(){
 }
 function provider(id){return config.providers[id]?.name||({manual:'历史接力',dsh:'DSH',example:'离线示例'}[id]||'待分配')}
 function requestBody(){
-  return {goal:$('#goal').value.trim(),roles,settings:config.settings,important:$('#important').checked}
+  return {goal:$('#goal').value.trim(),size:$('#size').value,roles,settings:config.settings,important:$('#important').checked}
 }
 async function syncPlan(){
   const n=++previewId, obj=requestBody()
   let result
-  try{result=await api('preview',{...obj,goal:obj.goal||'默认任务'})}
+  try{result=await api('preview',{...obj,goal:obj.goal||'完整互审'})}
   catch(err){result={error:err.message}}
   if(n!==previewId)return
   preview=result
@@ -95,11 +95,13 @@ function historyList(){
   if(!history.children.length)history.append(el('p','empty',q?'没有匹配的任务':'暂无任务记录'))
 }
 function showBoard(){
-  const team=current?.roles||roles,steps=current?.steps||config.steps
+  const team=current?.roles||roles,steps=current?.steps||preview?.steps||config.steps
   const nodes=$('#nodes'),faces=$('#faces')
   nodes.replaceChildren()
-  faces.replaceChildren(...Object.keys(team).map(avatar),el('span','','4 名成员'),icon('down'))
-  $('#count').textContent=current?Object.values(steps).filter(s=>s.status==='done').length+' / 6 步已完成':'4 名成员 · 6 个步骤'
+  const members=[...new Set(Object.values(steps).map(s=>s.role))], n=Object.keys(steps).length
+  $('.board').classList.toggle('linear',n!==6)
+  faces.replaceChildren(...members.map(avatar),el('span','',members.length+' 名成员'),icon('down'))
+  $('#count').textContent=current?Object.values(steps).filter(s=>s.status==='done').length+' / '+n+' 步已完成':members.length+' 名成员 · '+n+' 个步骤'
   $('#editTeam').hidden=!!current
   $('#strategy').textContent=config.settings.mode+'分工'
   for(const [id,s] of Object.entries(steps)){
@@ -119,7 +121,8 @@ function showBoard(){
   if(!current&&preview?.routing){
     tip=preview.routing.group+'任务 · 最多 '+preview.routing.total+' 次调用（含替补）'
     if(!config.providers.deepseek.ready)tip+=' · 配置 DeepSeek 后启用三家协作'
-    if($('#important').checked&&!preview.plan.review_a.includes('claude'))tip+=' · Claude 未启用，沿用常规互审'
+    tip+=' · '+(preview.routing.warnings||[]).join(' · ')
+    if($('#important').checked&&preview.plan.review_a!=='claude')tip+=' · Claude 未启用，沿用常规互审'
   }
   if(route)tip=route.group+'任务 · 已发起 '+route.attempts.length+' / '+route.total+' 次调用 · 点击步骤查看详情'
   legend.replaceChildren(icon('cursor'),el('span','',tip))
@@ -197,12 +200,12 @@ function settingsPage(id){
     if(key===id)link.setAttribute('aria-current','page')
     nav.append(link)
   }
-  nav.append(el('small','','合流　v0.2.0'))
+  nav.append(el('small','','合流　v0.3.0'))
   panel.append(el('h2','subtitle',pages[id][0]))
 }
 function privacy(){
   settingsPage('privacy')
-  panel.append(markdown('## 本机存储\n任务和上游成果以明文存放在 .local/runs.sqlite。删除任务只影响本机的合流记录。团队配置、额度策略和反重力模型列表在 .local 目录中。\n## 密钥保护\n勾选加密保存后，只有当前 Windows 用户的本机环境可解密。可在「模型与密钥」清除。环境变量需在系统中单独管理。\n## 跨服务传递\n目标、角色和所需的上游资料会传给参与该步的服务商。调用上限为 0 的渠道不参与新任务。CLI 可能另存历史，反重力通过进程参数接收指令。\n## 额度查询\n打开应用时和每隔五分钟查询已配置渠道的用量。只查询账户数据，不发起生成任务。'))
+  panel.append(markdown('## 本机存储\n任务和上游成果以明文存放在 .local/runs.sqlite。删除任务只影响本机的合流记录。团队配置、额度策略和反重力模型列表在 .local 目录中。\n## 密钥保护\n勾选加密保存后，只有当前 Windows 用户的本机环境可解密。可在「模型与密钥」清除。环境变量需在系统中单独管理。\n## 跨服务传递\n目标、角色和所需的上游资料会传给参与该步的服务商。调用上限为 0 的渠道不参与新任务。CLI 可能另存历史，反重力通过进程参数接收指令。\n## 额度查询\n打开应用时和每 30–60 秒查询已配置渠道的用量。只查询账户数据，不发起生成任务。'))
   const row=el('label','remember'),toggle=el('input')
   toggle.type='checkbox';toggle.checked=localStorage.getItem('mask')==='1'
   toggle.onchange=()=>{localStorage.setItem('mask',toggle.checked?'1':'0');maskAmounts()}
@@ -286,6 +289,8 @@ function help(){
   settingsPage('help')
   panel.append(markdown('## 1　连接模型\nCodex 与反重力沿用本机登录。在「模型与密钥」保存 DeepSeek 官方 API 密钥，可选 Windows 本机加密。反重力可用模型以 CLI 刷新结果为准。\n## 2　设置分工\n通用任务默认由 Codex 规划并汇总，DeepSeek 做分析，Gemini 写方案，执行双方互审。自动模式按关键词识别开发与写作，也可直接指定策略。重要审阅只有在检测到 Claude、上限为 1 且勾选时才启用。\n## 3　控制用量\n每次发起任务前可预览分工。额度以合流发起的步骤次数计算，实际计费按服务商规则。失败、替补、停止后重新发起都计入上限，继续同一个任务不会重置额度。\n## 4　跟踪结果\n点击任一节点查看上下游交付和替补记录。异常时自动避开失败渠道，预算不足时停止。已完成的任务可导出 Markdown。\n## 数据范围\n处理文本任务。目标、角色分工和相应上游成果会发送到所选和替补服务商。任务保存在本机，CLI 也可能保留历史。请不要将密钥或敏感资料写在任务里。'))
 }
+let spent=0
+const finance={low:'降频线（%）',reserve:'保留线（%）',taskCny:'DeepSeek 每项预算（元）',dayCny:'DeepSeek 每日预算（元）'}
 function limits(){
   settingsPage('limits')
   const mode=el('select'),total=el('select')
@@ -311,7 +316,12 @@ function limits(){
     row.append(el('span','',p.name+(p.ready?'':' · 暂不可用')),cap)
     panel.append(row)
   }
-  panel.append(el('p','hint','每项任务有 6 步，另可预留 0–2 次自动替补。设为 0 可禁用渠道。Claude 只在勾选「重要审阅」时审阅 B，最多 1 次。此处控制调用次数，实际 token 消耗按服务商结算。'),button('保存策略','saveLimits',null,'primary'))
+  for(const [k,name] of Object.entries(finance)){
+    const row=el('label','summary-row'),v=el('input','cap')
+    v.type='number';v.step='0.01';v.min=0;v.id='money-'+k;v.value=config.settings[k]
+    row.append(el('span','',name),v);panel.append(row)
+  }
+  panel.append(el('p','hint','低于降频线减少分配，低于保留线只用于重要任务。单项上限含重试和讨论。Claude 需启用重要审阅。DeepSeek 按高峰价预留，今日估算及未结算预留 ¥'+spent.toFixed(4)+'，请以官方账单为准。'),button('保存策略','saveLimits',null,'primary'))
 }
 async function stepDetail(key){
   const r=current,s=r.steps[key],member=r.roles[s.role]
@@ -381,19 +391,19 @@ async function confirmStart(trial=false){
   const obj=requestBody()
   if(trial){
     if(!config.providers.deepseek.ready)return notify('请先保存 DeepSeek 官方密钥')
-    obj.important=false
+    obj.size='full';obj.important=false
     obj.goal='三家自动联调 · 24 人分为 4 组，线下读书会只有 30 分钟，无网且不能花钱。原方案是 5 分钟签到、12 分钟在线视频、每组展示 4 分钟、3 分钟总结。算清超时量，给出离线且每组都能展示的 30 分钟安排和验收条件。只使用文字，每步不超过 180 字。'
-    obj.settings={mode:'通用',limits:{codex:2,agy:2,deepseek:2,claude:0},total:6}
+    obj.settings={...config.settings,mode:'通用',limits:{codex:2,agy:2,deepseek:2,claude:0},total:6}
   }
   if(!obj.goal){$('#goal').focus();notify('先写下你想完成的任务');return}
-  const {plan,routing}=await api('preview',obj)
+  const {plan,routing,steps:planned}=await api('preview',obj)
   confirmed={...obj,plan,trial}
   modal(trial?'确认三家联调':'确认协作 · '+routing.group+'任务')
   if(trial)panel.append(el('p','hint','用虚构读书会题目执行全流程，不使用 Claude。仅此次采用下列独立限额，不自动重试。'))
   for(const [key,cap] of Object.entries(routing.allowed)){
     const steps=Object.keys(plan).filter(k=>plan[k]===key)
     const row=el('div','summary-row')
-    row.append(el('b','',provider(key)),el('span','',steps.map(k=>config.steps[k].title).join('、')||'仅作替补'),el('small','',steps.length+' / '+cap+' 次'))
+    row.append(el('b','',provider(key)),el('span','',steps.map(k=>planned[k].title).join('、')||'仅作替补'),el('small','',steps.length+' / '+cap+' 次'))
     panel.append(row)
   }
   if(!config.providers.deepseek.ready)panel.append(el('p','hint','未配置 DeepSeek 密钥，本次不使用 DeepSeek。'))
@@ -423,7 +433,8 @@ async function act(b){
     case 'saveLimits':{
       const limits={}
       for(const k of Object.keys(config.providers))limits[k]=Number($('#cap-'+k).value)
-      config.settings=await api('settings',{mode:$('#mode').value,total:Number($('#total').value),limits})
+      const moneySettings=Object.fromEntries(Object.keys(finance).map(k=>[k,Number($('#money-'+k).value)]))
+      config.settings=await api('settings',{...moneySettings,mode:$('#mode').value,total:Number($('#total').value),limits})
       dialog.close();await syncPlan();notify('分工策略已保存');break
     }
     case 'google':{
@@ -457,7 +468,7 @@ async function act(b){
     case 'reuse':$('#goal').value=current.goal;navigate(null);$('#goal').focus();break
     case 'example':navigate(config.example);break
     case 'open':navigate(await api('runs/'+b.dataset.id));break
-    case 'step':if(current)await stepDetail(b.dataset.key);else teamForm(config.steps[b.dataset.key].role);break
+    case 'step':if(current)await stepDetail(b.dataset.key);else teamForm((preview?.steps||config.steps)[b.dataset.key].role);break
     case 'start':await confirmStart();break
     case 'confirm':{
       const created=await api('runs',confirmed)
@@ -477,6 +488,7 @@ async function refresh(){
   const list=await api('runs')
   if(token!==serial)return
   runs=list;historyList()
+  updateQuotas()
   if(current&&['running','waiting'].includes(current.status)){
     const next=await api('runs/'+current.id)
     if(token!==serial)return
@@ -484,23 +496,35 @@ async function refresh(){
     if(changed){
       const refreshStep=dialog.open&&$('#dialog-title').textContent.startsWith(next.steps[selected]?.title+' ·')&&current.steps[selected].status!==next.steps[selected].status
       current=next;render()
-      if(['done','failed'].includes(next.status))refreshQuotas()
+
       if(refreshStep)await stepDetail(selected)
     }
   }
   $('#connection').textContent='服务在线'
 }
-const quotas={}, qVersion={}
+const quotas={}, qVersion={},pendingQueries=new Set()
+let nextQuota={deepseek:0,codex:0,agy:0}
+async function updateQuotas(){
+  const {dirty,spent:today}=await api('changes');spent=today
+  for(const id of dirty)if(!pendingQueries.has(id))loadQuota(id)
+  for(const id of Object.keys(nextQuota))if(Date.now()>nextQuota[id]&&!pendingQueries.has(id)){loadQuota(id);break}
+}
 function money(b,value){
   return (b.currency==='CNY'?'¥':b.currency==='USD'?'$':b.currency+' ')+value
 }
 async function loadQuota(id){
+  pendingQueries.add(id)
   const n=qVersion[id]=(qVersion[id]||0)+1
   const target=$('#q-'+id)
   let data
   try{data=await api('quota/'+id,{})}catch{data={error:'查询失败'}}
   if(qVersion[id]!==n)return
+  pendingQueries.delete(id)
+  nextQuota[id]=Date.now()+(runs.some(r=>r.status==='running')?30000:60000)
   quotas[id]=data
+  const times=Object.values(quotas).map(x=>x.checked).filter(Boolean)
+  $('#q-time').textContent=times.length?new Date(Math.max(...times)*1000).toLocaleTimeString():''
+  $('#q-time').title='最近一次查询 · 各渠道时间见详情'
   target.textContent=data.error||(data.balances?data.balances.map(b=>money(b,b.total_balance)).join(' / '):data.windows.map(w=>w.label+'剩 '+w.left+'%').join(' · '))
   target.className=data.error||data.available===false?'warn':''
   if(id==='deepseek'){target.dataset.amount=data.balances?target.textContent:'';maskAmounts()}
@@ -527,7 +551,7 @@ function quotaDetail(id){
     panel.append(el('b','','余额 '+money(b,b.total_balance)),el('p','hint','充值 '+money(b,b.topped_up_balance)+' · 赠送 '+money(b,b.granted_balance)))
   }
   if(data.available===false)panel.append(el('p','error','当前额度不足，新任务暂时跳过此渠道。'))
-  if(data.checked)panel.append(el('p','hint','更新于 '+new Date(data.checked*1000).toLocaleString()+' · 每 5 分钟自动刷新'))
+  if(data.checked)panel.append(el('p','hint','更新于 '+new Date(data.checked*1000).toLocaleString()+' · 执行中约 30 秒，空闲约 60 秒刷新'))
   panel.append(button('模型与密钥','models','plug','outline'))
 }
 async function init(){
@@ -550,12 +574,12 @@ async function init(){
   $('#search').oninput=historyList
   $('#goal').oninput=()=>{clearTimeout(debounce);debounce=setTimeout(syncPlan,300)}
   $('#important').onchange=syncPlan
+  $('#size').onchange=syncPlan
   await syncPlan()
   dialog.onclick=e=>{if(e.target===dialog)dialog.close()}
   render()
   await refresh()
-  refreshQuotas()
-  setInterval(refreshQuotas,300000)
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)updateQuotas()})
   setInterval(()=>{if(!busy)refresh().catch(()=>$('#connection').textContent='连接中断')},2000)
 }
 init().catch(()=>notify('服务连接失败，请检查本地服务并刷新'))

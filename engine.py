@@ -3,6 +3,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from budget import Ledger
 from contextlib import closing
 from copy import deepcopy
 
@@ -15,6 +16,8 @@ class Engine:
 
     def __init__(self, path, invoke):
         self.path = path
+        self.ledger = Ledger(path)
+        self.on_call = lambda provider: None
         self.invoke = invoke
         self.lock = threading.RLock()
         self.stops = {}
@@ -50,11 +53,11 @@ class Engine:
     def start(self, goal, roles, routing=None):
         with self.lock:
             run = dict(id=uuid.uuid4().hex, goal=goal, roles=deepcopy(roles),
-                       steps=new_steps(), created=time.time(), status="running")
+                       steps=new_steps((routing or {}).get("shape")), created=time.time(), status="running")
             if routing:
                 run["routing"] = deepcopy(routing)
                 if not allocate(run["routing"], run["steps"]):
-                    raise ValueError("可用渠道的调用上限不足以完成六步，请调整分工与额度。")
+                    raise ValueError("可用渠道的调用上限不足以完成任务，请调整分工与额度。")
             self.advance(run)
             return run
 
@@ -96,8 +99,15 @@ class Engine:
             threading.Thread(target=self.execute, args=args, daemon=True).start()
 
     def execute(self, rid, key, role, prompt, stop):
-        result, error = "", ""
+        result, error, entry, expense = "", "", None, None
+        usage = {}
         try:
+            if stop.is_set():
+                return
+            if role["provider"] == "deepseek":
+                route=self.get(rid).get("routing",{})
+                entry=self.ledger.reserve(rid,route,prompt)
+                role=dict(role,_usage=usage)
             result = self.invoke(role, prompt, stop).strip()
             if not result:
                 raise ValueError("模型返回空内容，请检查接入配置。")
@@ -105,12 +115,15 @@ class Engine:
                 raise ValueError("单步输出超过 60000 字，请缩小任务范围。")
         except Exception as exc:
             error = str(exc)[:500] or "调用失败"
+        if entry:
+            expense=self.ledger.settle(entry, usage)
+        self.on_call(role["provider"])
         with self.lock:
             if stop.is_set():
                 return
             run = self.get(rid)
             step = run["steps"][key]
-            step.update(output="" if error else result, error=error,
+            step.update(output="" if error else result, error=error, usage=usage, microCny=expense,
                         status="failed" if error else "done", ended=time.time())
             if error and run.get("routing"):
                 routing = run["routing"]
