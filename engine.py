@@ -101,14 +101,27 @@ class Engine:
         for args in jobs:
             threading.Thread(target=self.execute, args=args, daemon=True).start()
 
-    def execute(self, rid, key, role, prompt, stop):
+    def single(self, run, key, provider, kind, note, prompt, limits):
+        # Caller holds the scheduler lock. Add one attempt to the same durable budget.
+        rid, step, started = run["id"], run["steps"][key], time.time()
+        items = step.setdefault("extras", [])
+        run["routing"]["attempts"].append(dict(key=key,provider=provider,time=started,extra=len(items)))
+        items.append(dict(kind=kind,note=note,status="running",provider=provider,started=started))
+        run.update(status="running",side=key)
+        self.save(run)
+        stop = self.stops[rid] = threading.Event()
+        role = dict(run["roles"][step["role"]],provider=provider)
+        threading.Thread(target=self.execute,args=(rid,key,role,prompt,stop,limits),daemon=True).start()
+        return run
+
+    def execute(self, rid, key, role, prompt, stop, limits=None):
         result, error, entry, expense = "", "", None, None
         usage = {}
         try:
             if stop.is_set():
                 return
             if role["provider"] == "deepseek":
-                route=self.get(rid).get("routing",{})
+                route=limits or self.get(rid).get("routing",{})
                 entry=self.ledger.reserve(rid,route,prompt)
                 role=dict(role,_usage=usage)
             result = self.invoke(role, prompt, stop).strip()
@@ -126,8 +139,19 @@ class Engine:
                 return
             run = self.get(rid)
             step = run["steps"][key]
+            if limits is not None:
+                step = step["extras"][-1]
             step.update(output="" if error else result, error=error, usage=usage, microCny=expense,
                         status="failed" if error else "done", ended=time.time())
+            if run.get("routing"):
+                attempt = next(a for a in reversed(run["routing"]["attempts"]) if a["key"]==key)
+                attempt.update(status=step["status"],ended=step["ended"])
+            if limits is not None:
+                run.pop("side")
+                run["status"] = "done"
+                self.stops.pop(rid,None)
+                self.save(run)
+                return
             if not error and run.get("routing",{}).get("shape")=="full":
                 if key.startswith(("review_", "revise")):
                     step["verdict"]=verdict(result)
@@ -172,8 +196,17 @@ class Engine:
             return run
 
     def _stop(self, run, message):
+        now = time.time()
+        if run.get("side"):
+            run["steps"][run.pop("side")]["extras"][-1].update(status="stopped",error=message,ended=now)
+            run["routing"]["attempts"][-1].update(status="stopped",ended=now)
+            run["status"] = "done"
+            return
         run["status"] = "stopped"
-        for step in run["steps"].values():
+        for key, step in run["steps"].items():
+            if step["status"]=="running" and run.get("routing"):
+                attempt = next(a for a in reversed(run["routing"]["attempts"]) if a["key"]==key)
+                attempt.update(status="stopped",ended=now)
             if step["status"] in ("running", "waiting"):
                 step.update(status="stopped", error=message, ended=time.time())
 

@@ -27,8 +27,10 @@ $dirty=@(Invoke-CheckedGit diff --name-only)
 if ($dirty.Count) {throw 'Review unstaged changes before release'}
 python -X utf8 -m unittest discover -s tests
 if ($LASTEXITCODE) {throw 'Tests failed'}
-node --check static/app.js
-if ($LASTEXITCODE) {throw 'UI syntax check failed'}
+foreach ($source in Get-ChildItem -LiteralPath static -Filter '*.js') {
+    node --check $source.FullName
+    if ($LASTEXITCODE) {throw 'UI syntax check failed'}
+}
 $existing=Invoke-CheckedGit tag --list $tag
 if ($paths.Count) {
     if ($existing) {throw "Tag already exists: $tag"}

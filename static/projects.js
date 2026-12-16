@@ -1,5 +1,6 @@
 'use strict'
 let projectList=[],space=null,globalTeam,globalSettings,picked=new Set(),useMemory=true
+const drafts=new Map()
 async function setupSpaces(){
   globalTeam=roles;globalSettings=config.settings
   projectList=await api('projects')
@@ -7,6 +8,7 @@ async function setupSpaces(){
   switchSpace(localStorage.getItem('lastSpace')||'',true)
 }
 function switchSpace(id,initial=false){
+  if(!initial)drafts.set(space?.id||'',requestBody())
   space=projectList.find(p=>p.id===id)||null
   const menu=$('#projectPick')
   menu.replaceChildren(new Option('个人工作区',''))
@@ -17,7 +19,10 @@ function switchSpace(id,initial=false){
   config.settings=space?.settings||globalSettings
   picked.clear();useMemory=true
   if(!initial){
-    $('#goal').value='';$('#search').value='';$('#important').checked=false
+    const draft=drafts.get(menu.value)
+    $('#goal').value=draft?.goal||'';$('#search').value='';$('#important').checked=!!draft?.important
+    $('#size').value=draft?.size||'auto'
+    picked=new Set((draft?.files||[]).filter(k=>space?.files[k]));useMemory=draft?.remember??true
     navigate(null)
   }
   renderSources()
@@ -39,6 +44,7 @@ function renderSources(){
 function rememberProject(p){
   projectList=projectList.filter(x=>x.id!==p.id)
   projectList.push(p)
+  if(space?.id!==p.id)return
   space=p
   renderSources()
   syncPlan()

@@ -8,6 +8,7 @@ from werkzeug.exceptions import HTTPException
 import providers
 import routing
 import projects
+import workbench
 from quotas import Quotas
 from engine import Engine
 from example import example
@@ -109,14 +110,20 @@ def create_app(db_path=None, invoke=providers.invoke):
                 team = json.loads(prefs.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 pass
+        settings = read_settings()
+        return jsonify(roles=ROLES, team=team, providers=providers.catalog(), steps=new_steps(), example=example(),
+                       settings=settings, google=providers.google_info())
+
+    def read_settings():
         settings = routing.policy({})
         if prefs and (prefs.parent / "limits.json").exists():
             try:
                 settings = routing.policy(json.loads((prefs.parent / "limits.json").read_text(encoding="utf-8")))
             except (OSError, ValueError):
                 pass
-        return jsonify(roles=ROLES, team=team, providers=providers.catalog(), steps=new_steps(), example=example(),
-                       settings=settings, google=providers.google_info())
+        return settings
+
+    workbench.register(app,engine,quotas,payload,spaces,read_settings)
 
     @app.post("/api/settings")
     def settings():

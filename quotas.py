@@ -36,7 +36,7 @@ def codex():
         timer = threading.Timer(26, proc.stdin.close)
         timer.start()
         try:
-            request(dict(id=1, method="initialize", params=dict(clientInfo=dict(name="heliu", version="0.5.0"))))
+            request(dict(id=1, method="initialize", params=dict(clientInfo=dict(name="heliu", version="0.6.0"))))
             request(dict(method="initialized"))
             result = request(dict(id=2, method="account/rateLimits/read", params={}))
             record = result["rateLimits"]
@@ -84,7 +84,7 @@ def google():
     if not exe:
         return dict(error="未安装反重力 CLI")
     raw = subprocess.run([exe,"usage","--json"],capture_output=True,encoding="utf8",errors="replace",
-                         timeout=30,check=True,env=providers.cli_env(),cwd=providers.DATA)
+                         timeout=30,check=True,env=providers.cli_env(),cwd=providers.DATA,creationflags=providers.HIDDEN)
     windows, extra = [], []
     for line in json.loads(raw.stdout)["response"].splitlines():
         match = re.search(r"(\d+(?:\.\d+)?)%", line)
