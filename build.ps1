@@ -9,7 +9,7 @@ if (!(Test-Path '.local\webview\lib\net462\Microsoft.Web.WebView2.Core.dll')) {
     Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$version/microsoft.web.webview2.$version.nupkg" -OutFile .local\webview.zip
     Expand-Archive .local\webview.zip -DestinationPath .local\webview -Force
 }
-Copy-Item .local\webview\lib\net462\Microsoft.Web.WebView2.Core.dll,.local\webview\lib\net462\Microsoft.Web.WebView2.WinForms.dll,.local\webview\runtimes\win-x64\native\WebView2Loader.dll -Destination $dest
+Copy-Item .local\webview\lib\net462\Microsoft.Web.WebView2.Core.dll,.local\webview\runtimes\win-x64\native\WebView2Loader.dll -Destination $dest
 Copy-Item .local\webview\LICENSE.txt "$dest\WebView2-LICENSE.txt"
 Copy-Item .local\webview\NOTICE.txt "$dest\WebView2-NOTICE.txt"
 Add-Type -AssemblyName System.Drawing
@@ -31,7 +31,7 @@ $stream.Close()
 $draw.Dispose()
 $bitmap.Dispose()
 $compiler = "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-& $compiler /nologo /target:winexe /platform:x64 /codepage:65001 /win32icon:.local\icon.ico "/out:$dest\合流.exe" "/reference:$dest\Microsoft.Web.WebView2.Core.dll" "/reference:$dest\Microsoft.Web.WebView2.WinForms.dll" Desktop.cs
+& $compiler /nologo /target:winexe /platform:x64 /codepage:65001 /win32icon:.local\icon.ico "/out:$dest\合流.exe" "/reference:$dest\Microsoft.Web.WebView2.Core.dll" Desktop.cs
 if ($LASTEXITCODE) {throw "Windows build failed"}
 if (!(Test-Path .local\embed.zip)){
     Invoke-WebRequest 'https://www.python.org/ftp/python/3.13.5/python-3.13.5-embed-amd64.zip' -OutFile .local\embed.zip

@@ -7,14 +7,17 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
 using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.WinForms;
 [assembly: System.Reflection.AssemblyProduct("合流")]
 [assembly: System.Reflection.AssemblyTitle("合流 · 多智能体协作台")]
-[assembly: System.Reflection.AssemblyVersion("1.1.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.2.0")]
 
 sealed class Desktop : Form {
     readonly string root = AppDomain.CurrentDomain.BaseDirectory;
-    readonly WebView2 view = new WebView2();
+    CoreWebView2Controller controller;
+    CoreWebView2 web;
+    bool wasMinimized, needsPaint, displayError;
+    int paintTicket;
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr handle);
     readonly Label splash = new Label();
     Process server;
     bool exiting;
@@ -48,15 +51,64 @@ sealed class Desktop : Form {
         splash.Font=new Font("Microsoft YaHei UI",12);
         splash.TextAlign=ContentAlignment.MiddleCenter;
         splash.Dock=DockStyle.Fill;
-        view.Dock=DockStyle.Fill;
         Controls.Add(splash);
-        Controls.Add(view);
-        Resize+=(sender,args)=>{
-            if(exiting || view.IsDisposed)return;
-            view.Visible=WindowState!=FormWindowState.Minimized;
-            if(view.Visible)view.Invalidate(true);
+        Activated+=(s,e)=>ScheduleDisplay();
+        LocationChanged+=(s,e)=>ScheduleDisplay();
+        splash.Click+=(s,e)=>{
+            if(displayError && web!=null && !exiting){
+                try{web.Reload();}catch(COMException){splash.Text="显示进程已退出，请重新启动合流。";}
+            }
         };
         Shown+=Launch;
+    }
+    // WM_SIZE carries the transition even if WinForms keeps the old client dimensions.
+    protected override void WndProc(ref Message m) {
+        const int WM_SIZE=5, SIZE_MINIMIZED=1;
+        base.WndProc(ref m);
+        if(m.Msg!=WM_SIZE || exiting || IsDisposed)return;
+        if(m.WParam.ToInt32()==SIZE_MINIMIZED){
+            wasMinimized=true;
+            paintTicket++;
+            if(controller!=null)try{controller.IsVisible=false;}catch(COMException){}
+        }else{
+            if(wasMinimized)needsPaint=true;
+            wasMinimized=false;
+            PlaceView(false);
+            ScheduleDisplay();
+        }
+    }
+    async void ScheduleDisplay(){
+        if(exiting || controller==null || !IsHandleCreated || IsDisposed)return;
+        int ticket=++paintTicket;
+        await Task.Delay(90);
+        if(ticket!=paintTicket || exiting || IsDisposed || !IsHandleCreated || IsIconic(Handle))return;
+        // The compositor may still have a hidden surface after a same-size restore.
+        PlaceView(needsPaint || wasMinimized);
+        wasMinimized=false;
+        needsPaint=false;
+    }
+    void PlaceView(bool repaint){
+        if(exiting || controller==null || displayError || !IsHandleCreated || IsIconic(Handle))return;
+        var bounds=ClientRectangle;
+        if(bounds.Width<2 || bounds.Height<2)return;
+        try{
+            if(repaint){
+                controller.IsVisible=false;
+                controller.Bounds=new Rectangle(0,0,bounds.Width-1,bounds.Height);
+            }
+            controller.Bounds=bounds;
+            controller.NotifyParentWindowPositionChanged();
+            controller.IsVisible=true;
+        }catch(COMException){ShowError("窗口绘制失败，请点击此处恢复页面。");}
+    }
+    void ShowError(string message){
+        if(exiting || IsDisposed)return;
+        displayError=true;
+        if(controller!=null)try{controller.IsVisible=false;}catch(COMException){}
+        splash.Text=message;
+        splash.Cursor=Cursors.Hand;
+        splash.Show();
+        splash.BringToFront();
     }
     async void Launch(object sender,EventArgs args) {
         try {
@@ -76,9 +128,12 @@ sealed class Desktop : Form {
             if(exiting)return;
             var origin="http://127.0.0.1:"+port;
             var env=await CoreWebView2Environment.CreateAsync(null,Path.GetFullPath(Path.Combine(root,@"..\.local\BrowserProfile")));
-            await view.EnsureCoreWebView2Async(env);
-            if(exiting)return;
-            var web=view.CoreWebView2;
+            if(exiting || IsDisposed)return;
+            controller=await env.CreateCoreWebView2ControllerAsync(Handle);
+            if(exiting || IsDisposed){controller.Close();return;}
+            web=controller.CoreWebView2;
+            controller.IsVisible=false;
+            controller.Bounds=ClientRectangle;
             web.Settings.AreDevToolsEnabled=false;
             web.Settings.IsStatusBarEnabled=false;
             var cm=web.CookieManager;
@@ -88,19 +143,34 @@ sealed class Desktop : Form {
             cm.AddOrUpdateCookie(cookie);
             web.NavigationStarting+=(s,e)=>{e.Cancel=!e.Uri.StartsWith(origin+"/",StringComparison.Ordinal);};
             web.NewWindowRequested+=(s,e)=>{e.Handled=true;};
-            web.NavigationCompleted+=(s,e)=>{splash.Hide();view.Focus();};
+            web.ProcessFailed+=(s,e)=>{
+                if(e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited)
+                    ShowError("页面进程已停止。点击此处恢复页面，未保存的输入可能丢失。");
+                if(e.ProcessFailedKind==CoreWebView2ProcessFailedKind.BrowserProcessExited)
+                    ShowError("显示服务已停止，请重新启动合流。");
+            };
+            web.NavigationCompleted+=(s,e)=>{
+                if(exiting || IsDisposed)return;
+                if(!e.IsSuccess){ShowError("工作台加载失败，点击此处重试。");return;}
+                displayError=false;
+                splash.Hide();
+                PlaceView(false);
+                ScheduleDisplay();
+                if(!IsIconic(Handle) && ActiveForm==this)
+                    controller.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
+            };
             web.Navigate(origin+"/");
         } catch(Exception err) {
             if(!exiting){ MessageBox.Show("无法启动合流。\n"+err.Message,Text); Close(); }
         }
     }
     protected override async void OnFormClosing(FormClosingEventArgs e) {
-        if(!exiting && view.CoreWebView2!=null && e.CloseReason==CloseReason.UserClosing){
+        if(!exiting && web!=null && e.CloseReason==CloseReason.UserClosing){
             e.Cancel=true;
             if(!Enabled)return;
             Enabled=false;
             try{
-                var active=await view.ExecuteScriptAsync("runs.some(r=>r.status==='running'||r.status==='waiting')");
+                var active=await web.ExecuteScriptAsync("runs.some(r=>r.status==='running'||r.status==='waiting')");
                 if(active=="true" && MessageBox.Show("还有进行中的任务。关闭会停止执行，已完成的步骤会保留。确定关闭？",Text,MessageBoxButtons.YesNo)!=DialogResult.Yes){Enabled=true;return;}
             }catch(Exception){}
             exiting=true;
@@ -108,6 +178,11 @@ sealed class Desktop : Form {
             return;
         }
         exiting=true;
+        if(controller!=null){
+            try{controller.Close();}catch(COMException){}
+            controller=null;
+            web=null;
+        }
         if(server!=null){
             try {server.StandardInput.Close();server.WaitForExit(5500);}catch(Exception){}
             server.Dispose();

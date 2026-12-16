@@ -230,7 +230,7 @@ function settingsPage(id){
     if(key===id)link.setAttribute('aria-current','page')
     nav.append(link)
   }
-  nav.append(el('small','','合流　v1.1.1'))
+  nav.append(el('small','','合流　v1.1.2'))
   panel.append(el('h2','subtitle',pages[id][0]))
 }
 function privacy(){

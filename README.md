@@ -104,6 +104,8 @@ python -m pip install playwright
 python tests/window_smoke.py
 ```
 
+桌面窗口恢复测试可单独运行。先构建应用，再在 PowerShell 中设置 `$env:HELIU_TEST_WINDOW='1'` 并执行 `python tests/test_window_restore.py`。测试使用独立窗口、临时数据和模拟渠道，验证最小化后恢复时的画面、尺寸及草稿。设置 `$env:HELIU_LONG_RESTORE='1'` 会额外测试最小化 75 秒。
+
 遇到问题请在 [Issues](https://github.com/yugit10/heliu/issues) 写明版本、复现步骤、预期和实际结果。请先移除账号、余额、完整任务和密钥等敏感内容。
 
 界面使用 [markdown-it](https://github.com/markdown-it/markdown-it)、[KaTeX](https://katex.org/) 和 [highlight.js](https://highlightjs.org/) 本地渲染。构建时下载固定版本并核对 SHA-512，相关许可保存在 `.local/render`。合流为独立项目，与所列模型服务商没有隶属关系。
