@@ -100,26 +100,23 @@ function learningExplanation(p){
   panel.append(details)
 }
 function drawQuotaBars(){
-  for(const id of ['codex','agy','deepseek']){
+  for(const id of ['codex','agy']){
     const data=quotas[id],target=$('#q-'+id),card=target.parentElement
-    let bar=card.querySelector('progress'),caption=card.querySelector('small')
+    let bar=card.querySelector('progress')
     if(!bar){
-      bar=el('progress');bar.max=100;caption=el('small')
-      card.append(caption,bar)
+      bar=el('progress');bar.max=100
+      card.append(bar)
     }
-    const ds=id==='deepseek',limit=config.settings.dayCny
     const w=data?.windows?.reduce((a,b)=>!a||a.left>b.left?b:a,null)
-    const valid=ds?!!data?.balances&&limit>0:!!w&&!data?.error
-    bar.hidden=caption.hidden=!valid
+    const valid=!!w&&!data?.error
+    bar.hidden=!valid
     card.classList.toggle('low',false)
     card.title=target.title
     if(!valid)continue
-    const value=ds?Math.max(0,100*(limit-spent)/limit):w.left
-    if(!ds)target.textContent=w.label+'余 '+w.left+'%'
-    const label=ds?'今日预算剩 '+Math.floor(value+1e-8)+'%':w.label+'剩余 '+value+'%'
-    if(ds)caption.textContent=label
-    else caption.hidden=true
-    card.title=(ds?label+'（计入预留）':data.windows.map(x=>x.label+'剩余 '+x.left+'%').join(' · '))+'　'+target.title
+    const value=w.left
+    target.textContent=w.label+'余 '+w.left+'%'
+    const label=w.label+'剩余 '+value+'%'
+    card.title=data.windows.map(x=>x.label+'剩余 '+x.left+'%').join(' · ')+'　'+target.title
     bar.value=value
     bar.setAttribute('aria-label',provider(id)+' '+label)
     card.classList.toggle('low',value<config.settings.low||data.available===false||value===0)
