@@ -11,6 +11,7 @@ import threading
 import time
 import re
 import credentials
+import agy_usage
 from pathlib import Path
 
 HIDDEN = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
@@ -63,6 +64,9 @@ def deepseek(prompt, usage=None):
             packet = json.load(response)
             if usage is not None:
                 usage.update({k:v for k,v in (packet.get("usage") or {}).items() if type(v) is int and v>=0})
+                details=(packet.get("usage") or {}).get("prompt_tokens_details") or {}
+                cached=usage.get("prompt_cache_hit_tokens",details.get("cached_tokens") if isinstance(details,dict) else None)
+                if agy_usage.count(cached):usage["cached_tokens"]=cached
             content = packet["choices"][0]
             if content.get("finish_reason")=="length":
                 raise OverflowError("本轮输出达到上限，请缩小交付范围。")
@@ -196,7 +200,10 @@ def read_usage(data):
         usage=event.get("usage")
         if not isinstance(usage,dict):continue
         keys={"input_tokens":"prompt_tokens","output_tokens":"completion_tokens","cached_input_tokens":"cached_tokens"}
-        return {name:usage[k] for k,name in keys.items() if type(usage.get(k)) is int and usage[k]>=0}
+        result={name:usage[k] for k,name in keys.items() if agy_usage.count(usage.get(k))}
+        size=usage.get("model_context_window",event.get("model_context_window"))
+        if agy_usage.count(size) and size:result["window_size"]=size
+        return result
     return {}
 
 
@@ -217,7 +224,7 @@ def run_cli(role, prompt, stop, work):
         if os.name == "nt" and (not exe.lower().endswith(".exe") or
                                 len(subprocess.list2cmdline([prompt]).encode("utf-16-le")) > 62000):
             raise ValueError("需要 agy.exe 且指令不超过约 3 万字。请缩短输入。")
-        args = [exe, "--model", model, "--mode", "plan", "--disable-slash-commands", "-p", prompt]
+        args = [exe, "--model", model, "--mode", "plan", "--disable-slash-commands", "--output-format", "json", "-p", prompt]
     env = cli_env()
     proc = subprocess.Popen(args, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, creationflags=HIDDEN, env=env)
@@ -238,13 +245,15 @@ def run_cli(role, prompt, stop, work):
             detail = err.decode("utf-8", errors="replace").lower()
             if overflow(detail) or (provider=="codex" and overflow(out[-4096:].decode("utf8","ignore"))):
                 raise ValueError(f"{provider} 上下文超限，请缩短输入。")
+            if provider!="codex" and out.strip().startswith(b"{"):
+                return agy_usage.parse_result(out,model,role.get("_usage",{}),failed=True)
             if "rate limit" in detail or "usage limit" in detail:
                 raise ValueError(f"{provider} 用量受限，请稍后重试。")
             if any(s in detail for s in ("unauthorized", "sign in", "authentication", "login", "401")):
                 raise ValueError(f"请检查 {provider} 的本机登录或授权后继续。")
             raise ValueError(f"{provider} 未交付结果（退出码 {proc.returncode}），请检查登录、网络及 CLI 版本。")
         if provider != "codex":
-            return out.decode("utf-8-sig", errors="replace")
+            return agy_usage.parse_result(out,model,role.get("_usage",{}))
         if "_usage" in role:role["_usage"].update(read_usage(out))
         return result.read_text(encoding="utf-8-sig")
     finally:

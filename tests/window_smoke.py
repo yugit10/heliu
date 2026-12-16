@@ -8,6 +8,10 @@ import app, providers, quotas
 from unittest.mock import patch
 
 def mock_inference(role,prompt,stop):
+    if role['provider']=='agy':
+        role['_usage'].update(window_size=1048576,window_used=131072,prompt_tokens=24000,completion_tokens=512,cached_tokens=12000)
+    if role['provider']=='deepseek':
+        role['_usage'].update(prompt_tokens=100,completion_tokens=200,prompt_cache_hit_tokens=0)
     return "测试输出 · "+role["provider"]+"\n\n|列|值|\n|---|---|\n|x|$x^2$|\n\n```python\nprint(1)\n```\n<script>bad()</script>"
 
 def run():
@@ -129,7 +133,23 @@ def run():
         page.wait_for_selector('#result article')
         expect(page.locator('#events .event')).to_have_count(6)
         expect(page.locator('#contextBar .ring')).to_have_count(3)
-        page.locator('.contextChip').first.click()
+        agy=page.locator('.contextChip[data-provider=agy]')
+        expect(agy).to_contain_text('实测 12.5%')
+        expect(agy).to_contain_text('余 87.5%')
+        agy.click()
+        grid=page.locator('.usageGrid').first
+        for value in ['1,048,576','12.5%','87.5%','24,000','512','12,000']:
+            expect(grid).to_contain_text(value)
+        expect(page.locator('#panel .memcard').first).to_contain_text('已完成')
+        page.screenshot(path='.local/usage-panel.png')
+        page.keyboard.press('Escape')
+        page.locator('.contextChip[data-provider=deepseek]').click()
+        expect(page.locator('.usageGrid').first).to_contain_text('估算')
+        expect(page.locator('.usageGrid').first.locator('b').last).to_have_text('0')
+        page.keyboard.press('Escape')
+        page.locator('.contextChip[data-provider=codex]').click()
+        expect(page.locator('.usageGrid').first).to_contain_text('未知')
+        expect(page.locator('.usageGrid').first).to_contain_text('≈')
         expect(page.locator('#panel')).to_contain_text('合流组装的输入')
         page.keyboard.press('Escape')
         page.get_by_text('存为共享资料',exact=True).click()

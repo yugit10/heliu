@@ -235,7 +235,7 @@ function settingsPage(id){
     if(key===id)link.setAttribute('aria-current','page')
     nav.append(link)
   }
-  nav.append(el('small','','合流　v1.5.0'))
+  nav.append(el('small','','合流　v1.5.1'))
   panel.append(el('h2','subtitle',pages[id][0]))
 }
 function privacy(){
@@ -571,16 +571,21 @@ async function refresh(){
   if(token!==serial)return
   checkAlerts(list);runs=list;historyList();refreshBoard()
   updateQuotas()
-  if(current&&['running','waiting'].includes(current.status)){
+  if(current&&(['running','waiting'].includes(current.status)||current.contextPending?.length)){
     const next=await api('runs/'+current.id)
     if(token!==serial)return
     const changed=next.pauseAfter!==current.pauseAfter||next.status!==current.status||Object.keys(next.steps).some(k=>next.steps[k].status!==current.steps[k]?.status||current.steps[k]?.provider!==next.steps[k].provider)
+    const refreshContext=dialog.open&&panel.querySelector('[data-context-panel]')?.dataset.contextPanel
+    const updatedWindow=JSON.stringify(current.contextPending)!==JSON.stringify(next.contextPending)
     if(changed){
       const refreshStep=dialog.open&&$('#dialog-title').textContent.startsWith(next.steps[selected]?.title+' ·')&&(current.side||current.steps[selected].status!==next.steps[selected].status)
       current=next;render()
 
       if(refreshStep)await stepDetail(selected)
+    }else if(updatedWindow){
+      current=next;contextBar()
     }
+    if(refreshContext&&(changed||updatedWindow))contextPanel(next,refreshContext,true)
   }
   if($('#events')&&current?.routing&&current.status==='running')fillEvents($('#events'),current)
   $('#connection').classList.remove('offline');$('#connection').textContent='服务在线'

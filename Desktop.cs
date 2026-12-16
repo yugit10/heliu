@@ -9,7 +9,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Web.WebView2.Core;
 [assembly: System.Reflection.AssemblyProduct("合流")]
 [assembly: System.Reflection.AssemblyTitle("合流 · 多智能体协作台")]
-[assembly: System.Reflection.AssemblyVersion("1.5.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.5.1.0")]
 
 sealed class Desktop : Form {
     readonly string root = AppDomain.CurrentDomain.BaseDirectory;

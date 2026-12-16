@@ -3,6 +3,8 @@ import sqlite3
 import threading
 import time
 import uuid
+import agy_usage
+import providers
 from budget import Ledger
 from discussion import consider, verdict
 from contextlib import closing
@@ -24,6 +26,7 @@ class Engine:
         self.invoke = invoke
         self.lock = threading.RLock()
         self.stops = {}
+        self.pending_windows=set()
         with closing(sqlite3.connect(path)) as db:
             db.execute("CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, body TEXT)")
             for rid, body in db.execute("SELECT id,body FROM runs").fetchall():
@@ -156,7 +159,7 @@ class Engine:
             if role["provider"] == "deepseek":
                 route=limits or self.get(rid).get("routing",{})
                 entry=self.ledger.reserve(rid,route,prompt)
-            if role["provider"] in ("deepseek","codex"):role=dict(role,_usage=usage)
+            role=dict(role,_usage=usage)
             result = self.invoke(role, prompt, stop).strip()
             if not result:
                 raise ValueError("模型返回空内容，请检查接入配置。")
@@ -167,6 +170,7 @@ class Engine:
                 raise ValueError("单步输出超过 60000 字，请缩小任务范围。")
         except Exception as exc:
             error = str(exc)[:500] or "调用失败"
+        sid=usage.pop("_session",None)
         if entry:
             expense=self.ledger.settle(entry, usage)
         self.on_call(role["provider"])
@@ -182,6 +186,10 @@ class Engine:
             if run.get("routing"):
                 attempt = next(a for a in reversed(run["routing"]["attempts"]) if a["key"]==key)
                 attempt.update(status=step["status"],ended=step["ended"],usage=usage)
+                if sid and not error and role["provider"] in ("agy","claude"):
+                    token=(rid,attempt["time"],key)
+                    self.pending_windows.add(token)
+                    threading.Thread(target=self.read_window,args=(token,sid,usage["model"]),daemon=True).start()
             if limits is not None:
                 run.pop("side")
                 run["status"] = "done"
@@ -207,6 +215,30 @@ class Engine:
                 else:
                     step.update(error="", ended=None)
             self.advance(run,finished=True)
+
+    def read_window(self,token,sid,model):
+        """Late metadata must never retry generation, resurrect a task or replace another attempt."""
+        rid,stamp,key=token
+        try:
+            info=agy_usage.window(providers.agy_path(),providers.cli_env(),sid,model)
+            if not info:return
+            with self.lock:
+                run=self.get(rid)
+                match=next((a for a in run["routing"]["attempts"] if a["key"]==key and a["time"]==stamp),None)
+                if not match or match["usage"].get("model")!=model:return
+                # A successful nonempty turn cannot have an empty context. Some resumed
+                # sessions initially report an empty window while loading the transcript.
+                if info.get("window_used")==0:info.pop("window_used")
+                match["usage"].update(info)
+                step=run["steps"][key]
+                if "extra" in match:step=step["extras"][match["extra"]]
+                if step["started"]==stamp:step["usage"].update(info)
+                self.save(run)
+        except Exception:
+            # ACP is optional. Keep the counters even on timeout or unsupported versions.
+            pass
+        finally:
+            with self.lock:self.pending_windows.discard(token)
 
     def submit(self, rid, key, output):
         with self.lock:

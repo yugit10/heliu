@@ -260,7 +260,9 @@ def create_app(db_path=None, invoke=providers.invoke):
 
     @app.get("/api/runs/<rid>")
     def get(rid):
-        run=engine.get(rid)
+        with engine.lock:
+            run=engine.get(rid)
+            run["contextPending"]=[stamp for task,stamp,key in engine.pending_windows if task==rid]
         # Older tasks did not keep their exact prompts. Never write estimates back to history.
         for a in run.get("routing",{}).get("attempts",[]):
             if "inputInfo" in a or "extra" in a:continue
