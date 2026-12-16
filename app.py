@@ -13,6 +13,7 @@ import workbench
 import memory
 import vault
 import workspace
+import coding
 from workflow import packed_prompt
 import artifacts
 from learning import learn
@@ -142,6 +143,7 @@ def create_app(db_path=None, invoke=providers.invoke):
         return settings
 
     workbench.register(app,engine,quotas,payload,spaces,read_settings)
+    coding.register(app,engine,spaces,quotas,read_settings,payload)
 
     @app.post("/api/settings")
     def settings():
@@ -278,6 +280,7 @@ def create_app(db_path=None, invoke=providers.invoke):
 
     @app.post("/api/runs/<rid>/<action>")
     def change(rid, action):
+        if engine.get(rid).get("dev"):raise ValueError("请在工程工作台中管理此任务")
         if action=="pause":
             return jsonify(engine.pause(rid))
         if action=="steer":

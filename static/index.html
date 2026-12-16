@@ -22,6 +22,8 @@
 <script src="/static/preferences.js" defer></script>
 <script src="/static/context.js" defer></script>
 <script src="/static/tasks.js" defer></script>
+<link rel="stylesheet" href="/static/code.css">
+<script src="/static/code.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -31,6 +33,7 @@
   <div class="project-picker"><select id="projectPick" aria-label="切换项目"><option value="">个人工作区</option></select><button data-act="space" class="icon" data-icon="plus" title="新建项目" aria-label="新建项目"></button></div>
   <button class="primary add" data-act="new" data-icon="plus">新建任务</button>
   <nav>
+    <button data-act="folder" data-icon="folder">打开文件夹</button>
     <button data-act="sources" data-icon="file">资料与记忆</button>
     <button data-act="board" data-icon="panel">任务看板</button>
     <button data-act="inbox" data-icon="clock">待处理<span id="inboxCount">0</span></button>
@@ -56,6 +59,7 @@
     <button class="icon" data-act="inspector" data-icon="panel" title="切换协作侧栏" aria-label="切换协作侧栏"></button>
     <button data-act="settings" data-icon="gear" class="icon top-settings" aria-label="应用设置"></button></header>
   <div id="desk"><div class="content">
+    <section id="codeHead" hidden></section>
     <section id="compose">
       <h1>今天要完成什么？</h1>
       <div class="composer">
@@ -66,6 +70,7 @@
           <label><input id="compactInput" type="checkbox">精简输入</label>
           <label><input id="staged" type="checkbox">每阶段结束后暂停</label>
         </details>
+        <div id="codeOptions" hidden></div>
         <div id="citations" hidden></div>
         <div class="actions">
           <button data-act="sources" data-icon="plus" class="quiet cite">引用资料</button>
@@ -81,6 +86,7 @@
       </div>
     </section>
     <div id="contextBar" hidden></div>
+    <section id="codeView" hidden></section>
     <section id="overview" hidden></section>
     <section id="result" hidden></section>
     <details id="workflow"><summary>协作流程　<span class="count" id="count"></span></summary>

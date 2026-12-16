@@ -9,7 +9,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Web.WebView2.Core;
 [assembly: System.Reflection.AssemblyProduct("合流")]
 [assembly: System.Reflection.AssemblyTitle("合流 · 多智能体协作台")]
-[assembly: System.Reflection.AssemblyVersion("1.5.1.0")]
+[assembly: System.Reflection.AssemblyVersion("2.0.0.0")]
 
 sealed class Desktop : Form {
     readonly string root = AppDomain.CurrentDomain.BaseDirectory;
@@ -157,6 +157,18 @@ sealed class Desktop : Form {
             cookie.SameSite=CoreWebView2CookieSameSiteKind.Strict;
             cm.AddOrUpdateCookie(cookie);
             web.WebMessageReceived+=(s,e)=>{
+                if(!exiting && e.Source.StartsWith(origin+"/",StringComparison.Ordinal) && e.WebMessageAsJson=="\"folder\""){
+                    BeginInvoke(new Action(()=>{
+                        if(exiting || web==null)return;
+                        using(var pick=new FolderBrowserDialog()){
+                            pick.Description="选择工程文件夹。只有勾选的文本会参与任务。";
+                            pick.ShowNewFolderButton=false;
+                            if(pick.ShowDialog(this)==DialogResult.OK && web!=null)
+                                web.PostWebMessageAsString(pick.SelectedPath);
+                        }
+                    }));
+                    return;
+                }
                 if(!exiting && ActiveForm!=this && e.Source.StartsWith(origin+"/",StringComparison.Ordinal) && e.WebMessageAsJson=="\"finished\""){
                     tray.Visible=true;
                     tray.ShowBalloonTip(6000,"合流","任务已完成或需要处理，点击查看。",ToolTipIcon.Info);

@@ -51,8 +51,10 @@ class Engine:
         with closing(sqlite3.connect(self.path)) as db:
             rows = db.execute("""SELECT id,substr(json_extract(body,'$.goal'),1,64),
                 json_extract(body,'$.status'),json_extract(body,'$.created'),
-                (SELECT json_extract(value,'$.status') FROM json_each(body,'$.steps')
-                 WHERE json_extract(value,'$.status') IN ('failed','waiting') LIMIT 1),json_extract(body,'$.project'),
+                CASE WHEN json_type(body,'$.dev')='object' THEN
+                  CASE WHEN json_extract(body,'$.status')='done' AND json_extract(body,'$.dev.state') IN ('draft','applying','undoing') THEN 'review' END
+                ELSE (SELECT json_extract(value,'$.status') FROM json_each(body,'$.steps')
+                 WHERE json_extract(value,'$.status') IN ('failed','waiting') LIMIT 1) END,json_extract(body,'$.project'),
                 json_extract(body,'$.pinned'),json_extract(body,'$.archived')
                 FROM runs ORDER BY 4 DESC""")
             return [dict(id=i, goal=g, status=s, created=t, attention=a or ('stopped' if s=='stopped' else None),project=p,pinned=bool(pin),archived=bool(arc))

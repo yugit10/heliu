@@ -39,6 +39,8 @@ def register(app,engine,payload):
             run=engine.get(rid)
             for k in ("archived","pinned"):
                 if type(data.get(k)) is bool:run[k]=data[k]
+            if run.get("archived") and run.get("dev",{}).get("state") in ("draft","applying","undoing"):
+                raise ValueError("请先处理隔离中的修改")
             if run.get("archived") and run["status"] in ("running","waiting"):
                 raise ValueError("运行中的任务不能归档")
             engine.save(run)

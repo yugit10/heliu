@@ -40,6 +40,8 @@ def parse_result(data,model,usage,failed=False):
     if failed or result.get("status")!="SUCCESS":
         if overflow(str(result.get("error",""))):
             raise ValueError("反重力上下文超限，请缩短输入。")
+        if any(t in str(result.get("error","")).lower() for t in ("rate limit","quota exceeded","quota exhausted","usage limit","resource_exhausted")):
+            raise ValueError("反重力用量受限，请稍后重试。")
         raise ValueError("反重力未交付结果，请检查登录、网络或额度。")
     answer=result.get("response")
     if not isinstance(answer,str) or not answer.strip():

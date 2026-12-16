@@ -1,0 +1,227 @@
+import json
+import os
+from pathlib import Path
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from app import create_app
+import source_tree as tree
+
+
+def reply(old="1",new="2",done=True,name="main.py"):
+    return json.dumps(dict(summary="调整取值 "+new,next="核查边界",done=done,
+        edits=[dict(path=name,before="v = "+old,after="v = "+new)]))
+
+
+class Engineering(unittest.TestCase):
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.tmp=Path(temp.name)
+        self.root=self.tmp/"测试 工程"
+        self.root.mkdir()
+        self.file=self.root/"main.py"
+        self.original=b"\xef\xbb\xbfv = 1\r\n"
+        self.file.write_bytes(self.original)
+        (self.root/"notes.txt").write_text("readonly")
+        self.db=self.tmp/"data.db"
+        catalog=patch("providers.catalog",side_effect=lambda:{k:dict(ready=True) for k in ("codex","agy","claude","deepseek")})
+        catalog.start()
+        self.addCleanup(catalog.stop)
+        self.calls=[]
+        self.next=lambda _:reply()
+        self.app=create_app(self.db,self.invoke)
+        self.c=self.app.test_client()
+        self.pid=self.post("connect",root=str(self.root))["id"]
+        self.obj=dict(project=self.pid,goal="更改变量",paths=["main.py","notes.txt"],write=["main.py"],
+                      chain=["codex","agy"],total=4,background="样例项目")
+
+    def invoke(self,role,prompt,stop):
+        self.calls.append((role["provider"],prompt))
+        return self.next(role["provider"])
+
+    def post(self,action,bad=False,**obj):
+        r=self.c.post("/api/code/"+action,json=obj)
+        self.assertEqual(r.status_code,400 if bad else 200,(action,r.json))
+        return r.json
+
+    def start(self,**options):
+        obj={**self.obj,**options}
+        prev=self.post("preview",**obj)
+        r=self.post("start",digest=prev["digest"],**obj)
+        self.rid=r["id"]
+        return r
+
+    def wait(self):
+        for _ in range(500):
+            r=self.c.get("/api/runs/"+self.rid).json
+            if r["status"]!="running":return r
+            time.sleep(.02)
+        self.fail("timeout")
+
+    def act(self,r,action,bad=False,**data):
+        return self.post(r["id"]+"/"+action,bad,head=r["dev"]["head"],confirm=True,**data)
+
+    def test_quota_handoff_and_git(self):
+        tree.git(self.root,["init","-q"])
+        tree.git(self.root,["add","main.py"])
+        index=(self.root/".git"/"index").read_bytes()
+        self.file.write_bytes(self.original+b"# uncommitted\r\n")
+        original=self.file.read_bytes()
+        def steps(k):
+            if len(self.calls)==1:return reply(done=False)
+            if k=="codex":raise ValueError("rate limit")
+            return reply("2","3")
+        self.next=steps
+        self.start()
+        r=self.wait()
+        self.assertEqual(r["status"],"done",r.get("checkpoint"))
+        self.assertEqual([k for k,_ in self.calls],["codex","codex","agy"])
+        for word in ("v = 2","核查边界","样例项目","readonly","调整取值 2"):
+            self.assertIn(word,self.calls[-1][1])
+        self.assertEqual(self.file.read_bytes(),original)
+        self.assertIn("v = 3",self.act(r,"diff")["diff"])
+        self.assertIn("v = 2",self.act(r,"diff",key="turn1")["diff"])
+        self.act(r,"apply")
+        self.assertEqual(self.file.read_bytes(),original.replace(b"1",b"3"))
+        self.act(r,"undo")
+        self.assertEqual(self.file.read_bytes(),original)
+        self.assertEqual((self.root/".git"/"index").read_bytes(),index)
+
+    def test_manual_switch_pause_and_restart(self):
+        self.next=lambda k:reply(done=False) if k=="codex" else reply("2","4")
+        self.start(staged=True)
+        r=self.wait()
+        self.assertEqual(r["status"],"stopped")
+        self.c=create_app(self.db,self.invoke).test_client()
+        preview=self.act(r,"handoff",note="保留注释")["prompt"]
+        self.assertIn("v = 2",preview)
+        self.assertEqual(len(self.calls),1)
+        self.act(r,"continue",provider="agy",note="保留注释")
+        r=self.wait()
+        self.assertEqual(r["status"],"done")
+        self.assertIn("保留注释",self.calls[1][1])
+        self.assertEqual(preview,self.calls[1][1])
+        self.assertEqual(len(r["routing"]["attempts"]),2)
+        self.assertEqual(self.c.post("/api/runs/"+self.rid+"/resume",json={}).status_code,400)
+
+    def test_stale_external_changes(self):
+        prev=self.post("preview",**self.obj)
+        self.file.write_text("v = 1 # fresh")
+        self.post("start",True,**self.obj,digest=prev["digest"])
+        self.start()
+        r=self.wait()
+        self.file.write_text("user change")
+        self.act(r,"apply",True)
+        self.assertEqual(self.file.read_text(),"user change")
+        self.file.write_text("v = 1 # fresh")
+        self.act(r,"apply")
+        self.file.write_text("later change")
+        self.act(r,"undo",True)
+        self.assertEqual(self.file.read_text(),"later change")
+
+    def test_single_writer_stop_and_budget(self):
+        gate=threading.Event()
+        self.next=lambda k:(gate.wait(5),reply())[1]
+        r=self.start(chain=["codex"],total=1)
+        try:
+            for _ in range(100):
+                if self.calls:break
+                time.sleep(.02)
+            self.post("start",True,**self.obj,digest=self.post("preview",**self.obj)["digest"])
+            r=self.act(r,"stop")
+        finally:gate.set()
+        self.assertEqual(r["status"],"stopped")
+        self.act(r,"continue",True,provider="codex")
+        self.assertEqual(self.file.read_bytes(),self.original)
+        self.act(r,"discard")
+
+    def test_invalid_edits_and_no_retries(self):
+        for data in (reply(name="notes.txt"),reply(new="("),reply(name="../bad.py"),"malformed"):
+            self.next=lambda k:data
+            self.start()
+            r=self.wait()
+            self.assertEqual(r["status"],"stopped")
+            self.assertEqual(len(r["routing"]["attempts"]),1)
+            self.assertEqual(r["dev"]["head"],r["dev"]["base"])
+            self.act(r,"discard")
+
+    def test_continuous_and_new_file(self):
+        def steps(k):
+            if len(self.calls)==1:return reply(done=False)
+            return json.dumps(dict(done=True,summary="增加文件",edits=[dict(path="new.json",before="",after="{}")]))
+        self.next=steps
+        self.start(chain=["codex"],paths=["main.py","new.json"],new=["new.json"],write=["main.py","new.json"])
+        r=self.wait()
+        self.assertEqual(r["status"],"done",r.get("checkpoint"))
+        self.assertEqual([c[0] for c in self.calls],["codex","codex"])
+        self.act(r,"apply")
+        self.assertEqual((self.root/"new.json").read_text(),"{}")
+        self.act(r,"undo")
+        self.assertFalse((self.root/"new.json").exists())
+
+    def test_filtered_files(self):
+        tree.git(self.root,["init","-q"])
+        (self.root/".gitignore").write_text("private.py\n")
+        for n in ("private.py",".env","secret.json","test.exe"):
+            (self.root/n).write_text("test")
+        found=self.post("inspect",project=self.pid)
+        self.assertEqual({x["name"] for x in found["files"]},{"main.py","notes.txt"})
+        for n in ("private.py",".env","secret.json","../outside.py","a:b.py","CON.txt"):
+            self.post("file",True,project=self.pid,name=n)
+        (self.root/"keys.py").write_text('password = "fake-placeholder-text"')
+        self.post("file",True,project=self.pid,name="keys.py")
+        os.link(self.file,self.root/"linked.py")
+        self.post("file",True,project=self.pid,name="linked.py")
+
+    def test_counts_and_switch_from_single_mode(self):
+        self.next=lambda k:reply(done=False) if k=="codex" else reply("2","3")
+        self.start(staged=True,chain=["codex"])
+        r=self.wait()
+        self.act(r,"continue",True,provider="agy")
+        self.act(r,"continue",provider="agy",add=True)
+        r=self.wait()
+        self.assertEqual(self.c.get("/api/runs").json[0]["attention"],"review")
+        self.act(r,"rework",value=True)
+        report=self.post("report",project=self.pid)
+        self.assertEqual((report["manual"],report["rework"],report["calls"]),(1,1,{"codex":1,"agy":1}))
+        self.act(r,"discard")
+        self.act(r,"forget")
+        self.assertFalse(tree.Archive(self.db,self.rid).path.exists())
+        self.assertEqual(self.c.get("/api/runs/"+self.rid).status_code,404)
+
+    def test_rollback_on_second_file_io_failure(self):
+        before={"main.py":self.original,"notes.txt":b"readonly"}
+        after={"main.py":b"v = 3","notes.txt":b"new"}
+        put=tree.put
+        def fail_second(root,name,old,new):
+            if name=="notes.txt":raise PermissionError
+            put(root,name,old,new)
+        with patch("source_tree.put",side_effect=fail_second):
+            with self.assertRaises(PermissionError):
+                tree.exchange(self.root,before,after)
+        self.assertEqual(self.file.read_bytes(),self.original)
+        self.file.write_bytes(after["main.py"])
+        tree.exchange(self.root,before,after,recover=True)
+        self.assertEqual((self.root/"notes.txt").read_bytes(),after["notes.txt"])
+
+    def test_preflight_reserve_and_prevent_loop(self):
+        options=dict(codex=dict(ready=True,remaining=1),agy=dict(ready=True,remaining=60))
+        with patch("quotas.Quotas.options",return_value=options):
+            self.next=lambda k:reply(done=False) if len(self.calls)==1 else reply("2","1",False)
+            self.start()
+            r=self.wait()
+            self.assertEqual([k for k,_ in self.calls],["agy","agy"])
+            self.assertIn("重复版本",r["checkpoint"])
+            self.assertIn("v = 2",self.act(r,"diff")["diff"])
+
+    def test_non_repo_ignore_and_subfolder(self):
+        sub=self.root/"nested"
+        sub.mkdir()
+        (sub/".gitignore").write_text("secretfile.txt\n")
+        (sub/"secretfile.txt").write_text("private")
+        self.post("file",True,project=self.pid,name="nested/secretfile.txt")
+        self.assertFalse((self.root/".git").exists())

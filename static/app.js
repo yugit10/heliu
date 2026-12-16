@@ -7,6 +7,7 @@ const el = (tag, cls='', value='') => {
   return e
 }
 const icons={
+  folder:'M3 6q0-2 2-2h5l2 3h7q2 0 2 2v9q0 2-2 2H5q-2 0-2-2Z M3 10h18',
   gear:'M10 2h4l.7 2.7 2.1 1.2 2.6-.7 2 3.5-2 2V13l2 2.1-2 3.5-2.7-.6-2 1.2L14 22h-4l-.7-2.8-2.1-1.2-2.6.6-2-3.5 2-2.1v-2.3l-2-2 2-3.5 2.6.7 2.1-1.2zM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0',
   plus:'M12 5v14M5 12h14', close:'m6 6 12 12M6 18 18 6',
   users:'M15 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M16 4q6 3 0 7M18 14q4 1 3 6',
@@ -44,7 +45,7 @@ function avatar(role) {
   return face
 }
 let config,roles,current=null,runs=[],selected='',serial=0,timer,busy=false,preview,previewId=0,confirmed,debounce
-const statusText={done:'已完成',pending:'待执行',running:'执行中',failed:'失败',waiting:'待接力',stopped:'已停止'}
+const statusText={review:'待处理',done:'已完成',pending:'待执行',running:'执行中',failed:'失败',waiting:'待接力',stopped:'已停止'}
 const templates=[
   '比较 3 款面向大学生的笔记工具，从学习成本、协作和数据迁移三个维度做一张对比表，给出选择建议。请单独标明需要查证的信息。',
   '给 30 名大学生设计一场 90 分钟的 AI 入门工作坊。预算为 0 元，现场网络不稳定，要求每组都能交付可展示的成果。',
@@ -71,6 +72,7 @@ function requestBody(){
   return {extract:$('#extract').checked,compactInput:$('#compactInput').checked,staged:$('#staged').checked,accept:$('#accept').value.trim(),notes:[...noteClips.keys()],omit:[...omitted],project:space?.id,files:[...picked],remember:useMemory,goal:$('#goal').value.trim(),size:$('#size').value==='save'?'quick':$('#size').value,economy:$('#size').value==='save',roles,settings:config.settings,important:$('#important').checked}
 }
 async function syncPlan(){
+  if(isCode()){previewId++;preview=null;return}
   const n=++previewId, obj=requestBody()
   let result
   try{result=await api('preview',{...obj,goal:obj.goal||'完整互审'})}
@@ -119,6 +121,7 @@ function showBoard(){
 }
 function render(){
   const r=current, demo=r?.id==='example'
+  if(renderCode(r))return
   document.body.dataset.stage=!r?'new':r.status==='done'?'complete':'active'
   $('#page').textContent=r?(demo?'协作示例':r.status==='done'?'最终成果':'执行动态'):'新建任务'
   $('#compose').hidden=!!r
@@ -235,7 +238,7 @@ function settingsPage(id){
     if(key===id)link.setAttribute('aria-current','page')
     nav.append(link)
   }
-  nav.append(el('small','','合流　v1.5.1'))
+  nav.append(el('small','','合流　v2.0.0'))
   panel.append(el('h2','subtitle',pages[id][0]))
 }
 function privacy(){
@@ -323,7 +326,7 @@ function models(){
 }
 function help(){
   settingsPage('help')
-  panel.append(markdown('## 1　连接模型\nCodex 与反重力沿用本机登录。在「模型与密钥」保存 DeepSeek 官方 API 密钥，可选 Windows 本机加密。反重力可用模型以 CLI 刷新结果为准。\n## 2　设置分工\n通用任务默认由 Codex 规划并汇总，DeepSeek 做分析，Gemini 写方案，执行双方互审。自动模式按关键词识别开发与写作，也可直接指定策略。重要审阅只有在检测到 Claude、上限为 1 且勾选时才启用。\n## 3　控制用量\n每次发起任务前可预览分工。额度以合流发起的步骤次数计算，实际计费按服务商规则。失败、替补、停止后重新发起都计入上限，继续同一个任务不会重置额度。\n## 4　跟踪结果\n展开 Agent 活动查看每次调用。任务完成后点击步骤，可给原稿评分、追问或重跑单步并比较版本。每次追加都需确认，占用原任务次数。异常时自动避开失败渠道，预算不足时停止。已完成的任务可导出 Markdown。\n## 数据范围\n处理文本任务。目标、角色分工和相应上游成果会发送到所选和替补服务商。任务保存在本机，CLI 也可能保留历史。请不要将密钥或敏感资料写在任务里。'))
+  panel.append(markdown('## 1　连接模型\nCodex 与反重力沿用本机登录。在「模型与密钥」保存 DeepSeek 官方 API 密钥，可选 Windows 本机加密。反重力可用模型以 CLI 刷新结果为准。\n## 2　设置分工\n通用任务默认由 Codex 规划并汇总，DeepSeek 做分析，Gemini 写方案，执行双方互审。自动模式按关键词识别开发与写作，也可直接指定策略。重要审阅只有在检测到 Claude、上限为 1 且勾选时才启用。\n## 3　控制用量\n每次发起任务前可预览分工。额度以合流发起的步骤次数计算，实际计费按服务商规则。失败、替补、停止后重新发起都计入上限，继续同一个任务不会重置额度。\n## 4　跟踪结果\n展开 Agent 活动查看每次调用。任务完成后点击步骤，可给原稿评分、追问或重跑单步并比较版本。每次追加都需确认，占用原任务次数。异常时自动避开失败渠道，预算不足时停止。已完成的任务可导出 Markdown。\n## 5　本地工程\n点击「打开文件夹」，选择可共享的文本，按需勾选可写文件。预览后由一个模型连续工作，可授权额度不足时自动交接。暂停后可核对下一轮完整输入。修改保存在本地 Git 快照，查看差异并确认后才写入。请在项目中另行运行构建和测试。\n## 数据范围\n工程模式会将所选文件全文或节选和进度发送给授权渠道。目标、角色分工和相应上游成果会发送到所选和替补服务商。任务保存在本机，CLI 也可能保留历史。请不要将密钥或敏感资料写在任务里。'))
 }
 let spent=0
 const finance={low:'降频线（%）',reserve:'保留线（%）',taskCny:'DeepSeek 每项预算（元）',dayCny:'DeepSeek 每日预算（元）'}
@@ -367,6 +370,7 @@ function limits(){
   panel.append(el('p','hint','低于降频线减少分配，低于保留线只用于重要任务。单项上限含失败、替补、追问、重跑和讨论。选「关闭讨论」可保留互审并取消追加轮次。Claude 需启用重要审阅。DeepSeek 按高峰价预留，今日估算及未结算预留 ¥'+spent.toFixed(4)+'，请以官方账单为准。'),button('保存策略','saveLimits',null,'primary'))
 }
 async function stepDetail(key){
+  if(current?.dev)return codeStep(key)
   const r=current,s=r.steps[key],member=r.roles[s.role]
   selected=key
   modal(s.title+' · '+member.name)
@@ -482,6 +486,7 @@ async function act(b){
   switch(action){
     case 'board':taskBoard();break
     case 'appearance':appearance();break
+    case 'folder':openFolder();break
     case 'sources':sourceMenu();break
     case 'samples':sampleMenu();break
     case 'inspector':toggleInspector();break
@@ -550,7 +555,7 @@ async function act(b){
     case 'example':navigate(config.example);break
     case 'open':navigate(await api('runs/'+b.dataset.id));break
     case 'step':if(current)await stepDetail(b.dataset.key);else teamForm((preview?.steps||config.steps)[b.dataset.key].role);break
-    case 'start':await confirmStart();break
+    case 'start':if(isCode())await previewCode();else await confirmStart();break
     case 'confirm':{
       const created=await api('runs',confirmed)
       if(!confirmed.trial){$('#goal').value='';$('#accept').value='';noteClips.clear();picked.clear();omitted.clear();useMemory=true;await flushDraft()}
@@ -574,11 +579,11 @@ async function refresh(){
   if(current&&(['running','waiting'].includes(current.status)||current.contextPending?.length)){
     const next=await api('runs/'+current.id)
     if(token!==serial)return
-    const changed=next.pauseAfter!==current.pauseAfter||next.status!==current.status||Object.keys(next.steps).some(k=>next.steps[k].status!==current.steps[k]?.status||current.steps[k]?.provider!==next.steps[k].provider)
+    const changed=next.dev?.version!==current.dev?.version||next.pauseAfter!==current.pauseAfter||next.status!==current.status||Object.keys(next.steps).some(k=>next.steps[k].status!==current.steps[k]?.status||current.steps[k]?.provider!==next.steps[k].provider)
     const refreshContext=dialog.open&&panel.querySelector('[data-context-panel]')?.dataset.contextPanel
     const updatedWindow=JSON.stringify(current.contextPending)!==JSON.stringify(next.contextPending)
     if(changed){
-      const refreshStep=dialog.open&&$('#dialog-title').textContent.startsWith(next.steps[selected]?.title+' ·')&&(current.side||current.steps[selected].status!==next.steps[selected].status)
+      const refreshStep=dialog.open&&$('#dialog-title').textContent.startsWith(next.steps[selected]?.title+' ·')&&(current.side||current.steps[selected]?.status!==next.steps[selected].status)
       current=next;render()
 
       if(refreshStep)await stepDetail(selected)

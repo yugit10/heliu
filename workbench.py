@@ -13,7 +13,7 @@ from contextpack import excerpt
 
 def continuation(run, key, obj, options, current):
     step, p = run["steps"][key], run.get("routing")
-    if not p or run["status"] != "done" or step["status"] != "done":
+    if run.get("dev") or not p or run["status"] != "done" or step["status"] != "done":
         raise ValueError("仅支持已完成的自动任务")
     kind, target, note = obj.get("kind"), obj.get("provider"), obj.get("note", "")
     if kind not in ("ask", "revision") or not isinstance(note, str) or len(note)>2000:

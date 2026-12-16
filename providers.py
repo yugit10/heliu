@@ -245,6 +245,8 @@ def run_cli(role, prompt, stop, work):
             detail = err.decode("utf-8", errors="replace").lower()
             if overflow(detail) or (provider=="codex" and overflow(out[-4096:].decode("utf8","ignore"))):
                 raise ValueError(f"{provider} 上下文超限，请缩短输入。")
+            if provider!="codex" and any(code in detail for code in ("quota exceeded","resource_exhausted","rate limit","usage limit","quota exhausted")):
+                raise ValueError("反重力用量受限，请稍后重试。")
             if provider!="codex" and out.strip().startswith(b"{"):
                 return agy_usage.parse_result(out,model,role.get("_usage",{}),failed=True)
             if "rate limit" in detail or "usage limit" in detail:

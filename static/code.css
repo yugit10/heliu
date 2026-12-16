@@ -1,0 +1,37 @@
+#codeHead{margin-bottom:18px}
+#codeHead .pathLabel{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:55%}
+.codeMode #compose :is(h1,.contextOptions,#citations,.cite,#size,.quickline [data-act=samples]){display:none}
+.codeMode #compose .actions{margin-top:6px}
+.codeMode #goal{min-height:118px}
+#codeOptions{padding-top:14px;border-top:1px solid var(--border);margin-top:10px}
+#codeOptions .source,.fileSummary span{overflow-wrap:anywhere}
+.engineBar{margin:14px 0 4px}
+.engineBar select{width:auto;max-width:100%;font-size:13px;background:var(--soft);border:0;color:var(--accent);padding:8px;border-radius:8px}
+#codeHead .row,#codeView .row,#codeOptions .row{gap:8px}
+.codeNotice{border:1px solid var(--border);background:color-mix(in srgb,var(--soft) 42%,transparent);border-radius:14px;padding:17px 20px;margin:16px 0;overflow-wrap:anywhere}
+#codeHead .codeNotice p,#codeView .hint{margin:6px 0}
+.fileSummary{padding:7px 0;font-size:13px;overflow-wrap:anywhere}
+.fileSummary .ok{color:var(--green)}
+.devTitle{margin:19px 0 10px;font-size:20px;white-space:pre-wrap;overflow-wrap:anywhere}
+.devEvent{display:grid;grid-template-columns:72px 84px 1fr;gap:8px;font-size:13px;padding:11px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
+.devEvent b,.stateName{color:var(--accent)}
+.devEvent small{color:var(--muted)}
+.sourceTree{max-height:46vh;overflow:auto}
+.fileRow{border-bottom:1px solid var(--border);padding:3px}
+.fileRow .fileName{flex:1;min-width:0;justify-content:flex-start;overflow-wrap:anywhere;text-align:left;font-size:13px}
+#panel .codePreview{padding:14px;font:13px/1.65 Consolas,monospace;white-space:pre;max-height:50vh;overflow:auto;background:#191e2b;color:#dfe4f4;border-radius:12px}
+.patchView span{display:block;min-width:max-content}
+.patchView .ins{background:#123a34;color:#a6f6d3}
+.patchView .del{background:#482936;color:#ffbdc8}
+.patchView .range{color:#a7b3ff}
+#panel #folderPath{flex:1;min-width:0}
+#codeView .taskline span:not(.badge){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:750px){.devEvent{grid-template-columns:1fr 1fr}.devEvent span{grid-column:1/-1}}
+#codeOptions .remember,.fileRow .remember{margin:0;white-space:nowrap}
+#codeHead .pathLabel{flex:1;min-width:80px}
+.codeFoot{margin-top:18px}
+.badge.review{color:var(--accent);background:var(--soft)}
+#codeView .paper{overflow-wrap:anywhere}
+#codeOptions .quiet{padding-left:0}
+#codeOptions .fileSummary{word-break:break-word}
+#codeOptions .row{align-items:center}

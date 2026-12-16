@@ -1,6 +1,6 @@
 """Offline rendering check for the same UI used by the desktop host. Requires Playwright and Edge."""
 from pathlib import Path
-import tempfile, sys, threading, logging, re
+import tempfile, sys, threading, logging, re, json
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from playwright.sync_api import sync_playwright, expect
 from werkzeug.serving import make_server
@@ -8,6 +8,10 @@ import app, providers, quotas
 from unittest.mock import patch
 
 def mock_inference(role,prompt,stop):
+    if prompt.startswith("你是唯一的工程执行者"):
+        if "v = 1" in prompt:
+            return json.dumps(dict(summary="改为 2",next="复核结果",done=False,edits=[dict(path="main.py",before="v = 1",after="v = 2")]))
+        return json.dumps(dict(summary="复核完成",next="手工检查",done=True,edits=[dict(path="main.py",before="v = 2",after="v = 3")]))
     if role['provider']=='agy':
         role['_usage'].update(window_size=1048576,window_used=131072,prompt_tokens=24000,completion_tokens=512,cached_tokens=12000)
     if role['provider']=='deepseek':
@@ -201,6 +205,49 @@ def run():
         page.set_viewport_size(dict(width=1335,height=860))
         assert page.locator('#sidebar').evaluate("e=>e.scrollWidth===e.clientWidth")
         page.screenshot(path='.local/window.png')
+        project=Path(folder)/"Example"
+        project.mkdir()
+        file=project/"main.py"
+        file.write_text("v = 1")
+        page.click('[data-act=folder]')
+        page.fill('#folderPath',str(project))
+        page.get_by_text("打开工程",exact=True).click()
+        page.wait_for_selector('.selectFiles')
+        page.fill('#goal','连续修改变量')
+        page.click('.selectFiles')
+        page.get_by_label("选择 main.py",exact=True).check()
+        page.get_by_text('可写',exact=True).click()
+        page.get_by_text('完成选择',exact=True).click()
+        page.get_by_text('每轮暂停',exact=True).click()
+        page.screenshot(path='.local/code-compose.png')
+        page.click('#start')
+        page.click('.runCode')
+        page.wait_for_selector('.resumeCode',timeout=15000)
+        page.click('.resumeCode')
+        page.get_by_label('接手模型').select_option('agy')
+        page.click('.previewCode')
+        expect(page.locator('.handoffPreview')).to_contain_text('v = 2')
+        page.click('.continueCode')
+        page.wait_for_selector('#codeView .badge.done',timeout=15000)
+        expect(page.locator('#codeView')).to_contain_text('复核完成')
+        assert file.read_text()=='v = 1'
+        page.screenshot(path='.local/code-session.png')
+        page.click('.showDiff')
+        expect(page.locator('.patchView')).to_contain_text('+v = 3')
+        page.click('.writeCode')
+        page.wait_for_selector('#codeView .stateName:has-text("已写入")')
+        assert file.read_text()=='v = 3'
+        page.click('.showDiff')
+        page.click('.writeCode')
+        page.wait_for_selector('#codeView .stateName:has-text("已回滚")')
+        assert file.read_text()=='v = 1'
+        page.get_by_text('标记需要返工',exact=True).click()
+        page.get_by_text('取消返工标记',exact=True).wait_for()
+        page.get_by_text('工程统计',exact=True).click()
+        expect(page.locator('#panel .usageGrid')).to_contain_text('手动切换1')
+        page.keyboard.press('Escape')
+        page.get_by_text('转到通用协作',exact=True).click()
+        expect(page.locator('#size')).to_be_visible()
         assert not errors,errors
         print('Desktop UI offline smoke passed')
         browser.close()
