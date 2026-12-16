@@ -19,6 +19,7 @@
 <script src="/static/studio.js" defer></script>
 <script src="/static/projects.js" defer></script>
 <script src="/static/workbench.js" defer></script>
+<script src="/static/tasks.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -31,7 +32,7 @@
     <button data-act="sources" data-icon="file">资料与记忆</button>
     <button data-act="inbox" data-icon="clock">待处理<span id="inboxCount">0</span></button>
   </nav>
-  <div class="history-label">任务记录<button aria-label="搜索记录" class="icon" data-act="search" data-icon="search"></button></div>
+  <div class="history-label">任务记录<button title="全局搜索 Ctrl + K" aria-label="搜索记录" class="icon" data-act="search" data-icon="search"></button></div>
   <input type="search" id="search" placeholder="搜索任务" hidden aria-label="搜索任务">
   <div id="history"></div>
   <button class="settings-link" data-act="settings" data-icon="gear">设置<kbd>F2</kbd></button>

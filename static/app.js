@@ -81,20 +81,6 @@ async function syncPlan(){
   showBoard()
 }
 function badge(status){return el('span','badge '+status,statusText[status])}
-function historyList(){
-  $('#inboxCount').textContent=runs.filter(r=>r.attention&&(r.project||null)===(space?.id||null)).length
-  const history=$('#history'), q=$('#search').value.trim().toLowerCase()
-  history.replaceChildren()
-  for(const r of runs.filter(r=>(r.project||null)===(space?.id||null)&&r.goal.toLowerCase().includes(q))){
-    const b=button('','open',null,'history-item '+(r.id===current?.id?'active':''))
-    b.dataset.id=r.id
-    b.title=r.goal+' · '+statusText[r.status]
-    const dot=el('i','dot '+r.status)
-    b.append(dot,el('span','',r.goal))
-    history.append(b)
-  }
-  if(!history.children.length)history.append(el('p','empty',q?'没有匹配的任务':'暂无任务记录'))
-}
 function showBoard(){
   const team=current?.roles||roles,steps=current?.steps||preview?.steps||config.steps
   const nodes=$('#nodes'),faces=$('#faces')
@@ -233,7 +219,7 @@ function settingsPage(id){
     if(key===id)link.setAttribute('aria-current','page')
     nav.append(link)
   }
-  nav.append(el('small','','合流　v1.2.0'))
+  nav.append(el('small','','合流　v1.3.0'))
   panel.append(el('h2','subtitle',pages[id][0]))
 }
 function privacy(){
@@ -488,7 +474,7 @@ async function act(b){
     case 'memories':await memories();break
     case 'pin':memoryForm(null,current);break
     case 'menu':document.body.classList.toggle(matchMedia('(max-width: 850px)').matches?'expanded':'compact');break
-    case 'search':$('#search').hidden=!$('#search').hidden;$('#search').value='';historyList();$('#search').focus();break
+    case 'search':palette();break
     case 'help':help();break
     case 'models':case 'settings':models();break
     case 'trial':await confirmStart(true);break
@@ -520,7 +506,7 @@ async function act(b){
     case 'team':teamForm();break
     case 'inbox':{
       modal('待处理')
-      for(const task of runs.filter(r=>r.attention&&(r.project||null)===(space?.id||null))){
+      for(const task of runs.filter(r=>!r.archived&&r.attention&&(r.project||null)===(space?.id||null))){
         const item=button('','open',null,'taskline')
         item.dataset.id=task.id
         item.append(badge(task.attention),el('span','',task.goal),icon('right'))
@@ -647,6 +633,7 @@ async function init(){
   })
   $('#goal').onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter')$('#start').click()}
   document.addEventListener('keydown',e=>{
+    if((e.ctrlKey||e.metaKey)&&e.code==='KeyK'&&!busy&&!dialog.open){e.preventDefault();palette()}
     if(!dialog.open&&(e.key==='F2'||(e.ctrlKey&&(e.code==='Comma'||e.key===','||e.key==='，')))){e.preventDefault();models()}
   })
   $('#search').oninput=historyList

@@ -25,3 +25,8 @@
 .taskline b{flex-shrink:0}
 @media(max-width:850px){.content{padding:24px 20px}.shortcut{display:none}}
 @media(max-width:540px){.content{padding:20px 12px}.actions{flex-wrap:wrap}#compose .actions #start{margin-left:auto}.composer{padding:12px}.quickline{gap:3px}}
+#history summary{font-size:12px;color:var(--muted);padding:7px;cursor:pointer}
+.taskEntry{display:flex;align-items:center}.taskEntry .history-item{flex:1;min-width:0}
+.taskEntry .more{padding:4px;opacity:.45;letter-spacing:1px;background:none;border:0}
+.taskEntry:hover .more,.taskEntry .more:focus{opacity:1}
+.taskline.selected{outline:1px solid #3ba889;outline-offset:-2px}

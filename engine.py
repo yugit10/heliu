@@ -48,9 +48,11 @@ class Engine:
             rows = db.execute("""SELECT id,substr(json_extract(body,'$.goal'),1,64),
                 json_extract(body,'$.status'),json_extract(body,'$.created'),
                 (SELECT json_extract(value,'$.status') FROM json_each(body,'$.steps')
-                 WHERE json_extract(value,'$.status') IN ('failed','waiting') LIMIT 1),json_extract(body,'$.project')
+                 WHERE json_extract(value,'$.status') IN ('failed','waiting') LIMIT 1),json_extract(body,'$.project'),
+                json_extract(body,'$.pinned'),json_extract(body,'$.archived')
                 FROM runs ORDER BY 4 DESC""")
-            return [dict(id=i, goal=g, status=s, created=t, attention=a,project=p) for i, g, s, t, a,p in rows]
+            return [dict(id=i, goal=g, status=s, created=t, attention=a or ('stopped' if s=='stopped' else None),project=p,pinned=bool(pin),archived=bool(arc))
+                    for i,g,s,t,a,p,pin,arc in rows]
 
     def start(self, goal, roles, routing=None, snapshot=None):
         with self.lock:
@@ -251,6 +253,7 @@ class Engine:
             run = self.get(rid)
             if run["status"] not in ("stopped", "failed"):
                 raise ValueError("只能继续已停止或失败的任务")
+            run["archived"]=False
             for step in run["steps"].values():
                 if step["status"] in ("failed", "stopped"):
                     step.update(status="pending", error="", ended=None)

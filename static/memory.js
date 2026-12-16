@@ -131,7 +131,7 @@ async function vaultPanel(run=null){
   path.disabled=true
   path.placeholder='本机知识库的文件夹路径（含 .obsidian）'
   line.append(path);panel.append(line)
-  const {root}=await api('vault?project='+project)
+  const {root,paths,linked}=await api('vault?project='+project)
   if(!line.isConnected)return
   path.value=root;path.disabled=!!root
   const post=data=>api('vault',{project,...data})
@@ -141,6 +141,10 @@ async function vaultPanel(run=null){
     noteClips.clear();await syncPlan();await vaultPanel(run)
   }))
   panel.append(el('p','hint','本机只读检索，每个工作区单独连接。首次搜索会建立临时索引，只向模型发送勾选的摘录。断开连接后历史任务的摘录仍保留。'))
+  panel.append(el('p','hint',linked?'已跟随 Obsidian，按保管库 ID 更新路径。':root?'当前为本机路径，未匹配到 Obsidian 登记的库。':'检测到 '+paths.length+' 个本机保管库。'),localButton('重新检测',()=>vaultPanel(run)))
+  for(const name of paths.filter(p=>p!==root))panel.append(localButton('连接 '+name,async()=>{
+    await post({action:'connect',path:name});noteClips.clear();await syncPlan();await vaultPanel(run)
+  }))
   if(!root)return
   if(run){
     const title=el('input'),body=el('textarea','reply')

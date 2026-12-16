@@ -12,6 +12,8 @@ def mock_inference(role,prompt,stop):
 
 def run():
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
+        import os
+        os.environ['APPDATA']=folder
         providers.catalog=lambda:{k:dict(name=k,ready=True,note="offline") for k in ("codex","deepseek","agy","claude")}
         import time
         def get_quota(self,name):
@@ -132,6 +134,15 @@ def run():
         page.keyboard.press('Escape')
         page.select_option('#projectPick','')
         expect(page.locator('#goal')).to_have_value('为科研小组设计实验')
+        page.keyboard.press("Control+k")
+        page.get_by_placeholder('任务、正文、项目、资料、记忆或操作').fill('实验条件')
+        page.get_by_placeholder('任务、正文、项目、资料、记忆或操作').fill('项目内的研究方案')
+        page.wait_for_selector('.taskline.selected')
+        page.keyboard.press('Enter')
+        page.wait_for_selector('#result article')
+        page.click('#history .more')
+        page.get_by_text('置顶',exact=True).click()
+        expect(page.locator('#history')).to_contain_text('置顶')
         page.screenshot(path='.local/window.png')
         assert not errors,errors
         print('Desktop UI offline smoke passed')

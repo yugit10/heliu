@@ -12,6 +12,7 @@ import projects
 import workbench
 import memory
 import vault
+import workspace
 import artifacts
 from learning import learn
 from quotas import Quotas, QuotaHistory
@@ -70,6 +71,7 @@ def create_app(db_path=None, invoke=providers.invoke):
     artifacts.register(app,engine,payload)
     notes=vault.register(app,engine,spaces,payload)
     mem=memory.register(app,engine,spaces,payload)
+    workspace.register(app,engine,payload)
     engine.on_call = quotas.invalidate
     app.extensions["engine"] = engine
     token = os.getenv("HELIU_SESSION")

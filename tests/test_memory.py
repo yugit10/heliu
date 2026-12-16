@@ -79,3 +79,32 @@ class MemoryTests(unittest.TestCase):
             r=post(action="write",title="示例",text="合流草稿",confirm=str(root))
             self.assertIn("合流草稿",(root/r.json["file"]).read_text(encoding="utf8"))
             self.assertEqual((root/"sample.md").read_text(encoding="utf8"),"虚拟海洋观测")
+
+class VaultDiscovery(unittest.TestCase):
+    def test_sync(self):
+        import json,os
+        from unittest.mock import patch
+        from vault import Vault
+        with tempfile.TemporaryDirectory() as folder,patch.dict(os.environ,APPDATA=folder):
+            root=Path(folder)
+            config=root/"obsidian"/"obsidian.json"
+            config.parent.mkdir()
+            v=Vault(root/"local.db",None)
+            for name in ("old","new"):
+                (root/name/".obsidian").mkdir(parents=True)
+            def configure(**pairs):
+                config.write_text(json.dumps({"vaults":{k:{"path":str(root/n)} for k,n in pairs.items()}}))
+            configure(a="old",b="new")
+            self.assertFalse(v.root(""))
+            configure(a="old")
+            self.assertEqual(v.root(""),str(root/"old"))
+            v.index[""]=({},False)
+            configure(a="new",b="old")
+            self.assertEqual(v.root(""),str(root/"new"))
+            self.assertNotIn("",v.index)
+            v.connect("","")
+            self.assertFalse(v.root(""))
+            configure(a="new")
+            self.assertFalse(v.root(""))
+            config.write_text("invalid")
+            self.assertFalse(v.root("other"))

@@ -27,6 +27,7 @@ function switchSpace(id,initial=false){
     picked=new Set((draft?.files||[]).filter(k=>space?.files[k]));useMemory=draft?.remember??true
     navigate(null)
   }
+  api('vault?project='+scopeId()).catch(()=>{})
   renderSources()
 }
 function renderSources(){

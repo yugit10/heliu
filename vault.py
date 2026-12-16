@@ -27,6 +27,26 @@ def clean(path):
     return not path.is_symlink() and not path.is_junction() and not path.name.startswith(".")
 
 
+def discover():
+    # Read only the desktop application's registry. Never crawl disks for vaults.
+    base=os.getenv("APPDATA")
+    if not base:return {}
+    try:
+        file=Path(base)/"obsidian"/"obsidian.json"
+        if file.stat().st_size>1024*1024:return {}
+        data=json.loads(file.read_text(encoding="utf-8-sig")).get("vaults",{})
+    except (OSError,ValueError,AttributeError):
+        return {}
+    roots={}
+    if isinstance(data,dict):
+        for key,item in data.items():
+            try:
+                if key:roots[key]=str(root_path(item.get("path")))
+            except (AttributeError,ValueError,OSError,RuntimeError):
+                continue
+    return roots
+
+
 class Vault:
     def __init__(self,path,spaces):
         self.path,self.spaces=path,spaces
@@ -35,15 +55,34 @@ class Vault:
         with closing(sqlite3.connect(path)) as db,db:
             db.execute("CREATE TABLE IF NOT EXISTS vaults(scope TEXT PRIMARY KEY, root TEXT)")
 
+            db.execute("CREATE TABLE IF NOT EXISTS vault_links(scope TEXT PRIMARY KEY, ident TEXT)")
+
+    def sync(self,pid):
+        found=discover()
+        with self.lock,closing(sqlite3.connect(self.path)) as db,db:
+            row=db.execute("SELECT root,ident FROM vaults LEFT JOIN vault_links USING(scope) WHERE scope=?",(pid,)).fetchone()
+            name,key=row or ("",None)
+            if not row and len(found)==1:
+                key=next(iter(found))
+            if name and not key:
+                key=next((k for k,v in found.items() if os.path.normcase(v)==os.path.normcase(name)),None)
+            if key in found:
+                if name!=found[key]:
+                    name=found[key]
+                    db.execute("INSERT OR REPLACE INTO vaults VALUES (?,?)",(pid,name))
+                    self.index.pop(pid,None)
+                if not row or key!=row[1]:
+                    db.execute("INSERT OR REPLACE INTO vault_links VALUES (?,?)",(pid,key))
+            return dict(root=name,paths=list(found.values()),linked=key in found)
+
     def root(self,pid):
-        with closing(sqlite3.connect(self.path)) as db:
-            row=db.execute("SELECT root FROM vaults WHERE scope=?",(pid,)).fetchone()
-        return row[0] if row else ""
+        return self.sync(pid)["root"]
 
     def connect(self,pid,value):
         name=str(root_path(value)) if value else ""
         with self.lock,closing(sqlite3.connect(self.path)) as db,db:
             db.execute("INSERT OR REPLACE INTO vaults VALUES (?,?)",(pid,name))
+            db.execute("DELETE FROM vault_links WHERE scope=?",(pid,))
             self.index.pop(pid,None)
         return name
 
@@ -91,6 +130,7 @@ class Vault:
         if not ids:return
         pid=obj.get("project") or ""
         with self.lock:
+            self.sync(pid)
             index=self.index.get(pid,({},False))[0]
             if not isinstance(ids,list) or len(ids)>6 or any(not isinstance(x,str) or x not in index for x in ids):
                 raise ValueError("摘录已变化或超过 6 段，请重选")
@@ -127,7 +167,7 @@ def register(app,engine,spaces,payload):
         pid=obj.get("project") or ""
         if pid:spaces.get(checked(pid,32))
         try:
-            if request.method=="GET":return jsonify(root=store.root(pid))
+            if request.method=="GET":return jsonify(store.sync(pid))
             if obj.get("action")=="connect":
                 return jsonify(root=store.connect(pid,obj.get("path")))
             if obj.get("action")=="search":
