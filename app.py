@@ -1,0 +1,233 @@
+import os
+import json
+from pathlib import Path
+
+from flask import Flask, jsonify, request
+from werkzeug.exceptions import HTTPException
+
+import providers
+import routing
+from quotas import Quotas
+from engine import Engine
+from example import example
+from workflow import ROLES, build_prompt, new_steps
+
+ROOT = Path(__file__).resolve().parent
+
+
+def field(value, maximum):
+    if not isinstance(value, str) or not 0 < len(value.strip()) <= maximum:
+        raise ValueError(f"请输入 1 到 {maximum} 个字符")
+    return value.strip()
+
+
+def payload():
+    data = request.get_json()
+    if not isinstance(data, dict):
+        raise ValueError("请求格式有误")
+    return data
+
+
+def validate_roles(data):
+    options = providers.catalog()
+    roles = {}
+    if not isinstance(data, dict):
+        raise ValueError("缺少角色配置")
+    for key in ROLES:
+        item = data.get(key)
+        if not isinstance(item, dict):
+            raise ValueError("缺少角色配置")
+        provider = field(item.get("provider"), 64)
+        if provider not in options or provider == "claude":
+            raise ValueError("请选择自动接入渠道")
+        roles[key] = dict(name=field(item.get("name"), 16), brief=field(item.get("brief"), 500),
+                          provider=provider)
+    return roles
+
+
+def create_app(db_path=None, invoke=providers.invoke):
+    app = Flask(__name__)
+    app.json.sort_keys = False
+    app.json.ensure_ascii = False
+    app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
+    prefs = None
+    if not db_path:
+        providers.DATA.mkdir(exist_ok=True)
+        db_path = providers.DATA / "runs.sqlite"
+        prefs = providers.DATA / "team.json"
+        providers.restore()
+    engine = Engine(db_path, invoke)
+    quotas = Quotas()
+    app.extensions["engine"] = engine
+    token = os.getenv("HELIU_SESSION")
+
+    @app.before_request
+    def local_only():
+        if token and request.cookies.get("heliu") != token:
+            return jsonify(error="请从合流桌面应用访问"), 403
+        host = request.host.split(":")[0]
+        origin = request.headers.get("Origin")
+        if (host not in ("127.0.0.1", "localhost") or
+                (origin and origin != request.host_url.rstrip("/")) or
+                request.headers.get("Sec-Fetch-Site") == "cross-site"):
+            return jsonify(error="仅允许本机同源访问"), 403
+        if request.method == "POST" and not request.is_json:
+            return jsonify(error="需要 JSON 格式"), 415
+
+    @app.after_request
+    def secure(response):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+        return response
+
+    @app.errorhandler(ValueError)
+    def invalid(exc):
+        return jsonify(error=str(exc)), 400
+
+    @app.errorhandler(KeyError)
+    def missing(exc):
+        return jsonify(error="任务或步骤不存在"), 404
+
+    @app.errorhandler(HTTPException)
+    def http_error(exc):
+        return jsonify(error=exc.description), exc.code
+
+    @app.get("/")
+    def index():
+        return app.send_static_file("index.html")
+
+    @app.get("/api/setup")
+    def setup():
+        team = None
+        if prefs and prefs.exists():
+            try:
+                team = json.loads(prefs.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
+        settings = routing.policy({})
+        if prefs and (prefs.parent / "limits.json").exists():
+            try:
+                settings = routing.policy(json.loads((prefs.parent / "limits.json").read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                pass
+        return jsonify(roles=ROLES, team=team, providers=providers.catalog(), steps=new_steps(), example=example(),
+                       settings=settings, google=providers.google_info())
+
+    @app.post("/api/settings")
+    def settings():
+        p = routing.policy(payload())
+        if prefs:
+            (prefs.parent / "limits.json").write_text(json.dumps(p), encoding="utf-8")
+        return jsonify(p)
+
+    @app.post("/api/google")
+    def google():
+        return jsonify(google=providers.refresh_google(), providers=providers.catalog())
+
+    @app.post("/api/team")
+    def team():
+        roles = validate_roles(payload())
+        if prefs:
+            prefs.write_text(json.dumps(roles, ensure_ascii=False), encoding="utf-8")
+        return jsonify(ok=True)
+
+    @app.post("/api/key")
+    def key():
+        obj = payload()
+        with quotas.locks["deepseek"]:
+            providers.set_key(obj.get("key"), obj.get("save") is True if prefs else None)
+            quotas.data.pop("deepseek",None)
+        return jsonify(providers.catalog())
+
+    @app.post("/api/quota/<name>")
+    def quota(name):
+        return jsonify(quotas.read(name))
+
+    @app.get("/api/runs")
+    def history():
+        return jsonify(engine.history())
+
+    @app.post("/api/preview")
+    @app.post("/api/runs")
+    def start():
+        obj = payload()
+        goal = field(obj.get("goal"), 12000)
+        roles = validate_roles(obj.get("roles"))
+        p = routing.prepare(goal, roles, obj.get("settings", {}), quotas.options(), obj.get("important"))
+        plan = routing.allocate(p, new_steps())
+        if not plan:
+            raise ValueError("可用渠道的调用上限不足六步，请配置密钥或调整额度。")
+        if request.path == "/api/preview":
+            return jsonify(plan=plan, routing=p)
+        if "plan" in obj and plan != obj["plan"]:
+            raise ValueError("模型状态已变化，请重新核对分工。")
+        return jsonify(engine.start(goal, roles, p)), 201
+
+    @app.get("/api/runs/<rid>")
+    def get(rid):
+        return jsonify(engine.get(rid))
+
+    @app.post("/api/runs/<rid>/<action>")
+    def change(rid, action):
+        if action == "stop":
+            return jsonify(engine.cancel(rid))
+        if action == "resume":
+            return jsonify(engine.resume(rid))
+        if action == "delete":
+            engine.delete(rid)
+            return jsonify(ok=True)
+        if action == "submit":
+            obj = payload()
+            return jsonify(engine.submit(rid, field(obj.get("key"), 32), field(obj.get("output"), 60000)))
+        if action == "reroute":
+            obj = payload()
+            target = field(obj.get("provider"), 64)
+            if target == "claude" or not providers.catalog().get(target, {}).get("ready"):
+                raise ValueError("接入方式不可用")
+            return jsonify(engine.reroute(rid, field(obj.get("key"), 32), target))
+        raise KeyError(action)
+
+    @app.get("/api/runs/<rid>/prompt/<key>")
+    def prompt(rid, key):
+        run = engine.get(rid)
+        if run["steps"][key]["status"] == "pending":
+            raise ValueError("上游工作尚未完成")
+        return jsonify(prompt=build_prompt(run, key))
+
+    return app
+
+
+def desktop():
+    import sys
+    from werkzeug.serving import make_server
+    from threading import Thread
+    import logging
+    logging.getLogger("werkzeug").setLevel(logging.ERROR)
+    app = create_app()
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    Thread(target=server.serve_forever, daemon=True).start()
+    print(server.server_port, flush=True)
+    try:
+        sys.stdin.readline()
+    finally:
+        server.shutdown()
+        engine = app.extensions["engine"]
+        for item in engine.history():
+            if item["status"] in ("running", "waiting"):
+                try:
+                    engine.cancel(item["id"])
+                except ValueError:
+                    pass
+        import threading
+        for worker in threading.enumerate():
+            if worker.name.endswith("(execute)"):
+                worker.join(3)
+
+
+if __name__ == "__main__" and os.getenv("HELIU_SESSION"):
+    desktop()
+elif __name__ == "__main__":
+    create_app().run(host="127.0.0.1", port=int(os.getenv("HELIU_PORT", "8177")),
+                     debug=False, use_reloader=False, threaded=True)

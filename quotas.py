@@ -1,0 +1,137 @@
+"""Read-only account metadata. Only return quota windows and balance amounts to the UI."""
+import json
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.request
+import urllib.error
+import os
+import re
+from datetime import datetime
+
+import providers
+
+
+def codex():
+    exe = shutil.which("codex")
+    if not exe:
+        raise ValueError("未安装 Codex")
+    with tempfile.TemporaryDirectory() as folder:
+        proc = subprocess.Popen([exe, "app-server", "--listen", "stdio://"], cwd=folder,
+            env=providers.cli_env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, creationflags=providers.HIDDEN)
+
+        def request(msg):
+            proc.stdin.write((json.dumps(msg) + "\n").encode())
+            proc.stdin.flush()
+            if "id" in msg:
+                for line in proc.stdout:
+                    obj = json.loads(line)
+                    if obj.get("id") == msg["id"]:
+                        return obj["result"]
+                raise RuntimeError
+
+        timer = threading.Timer(26, proc.stdin.close)
+        timer.start()
+        try:
+            request(dict(id=1, method="initialize", params=dict(clientInfo=dict(name="heliu", version="0.2.0"))))
+            request(dict(method="initialized"))
+            result = request(dict(id=2, method="account/rateLimits/read", params={}))
+            record = result["rateLimits"]
+            windows = []
+            for key in ("primary", "secondary"):
+                item = record.get(key)
+                if item and item.get("usedPercent") is not None:
+                    minutes = item.get("windowDurationMins")
+                    label = {10080:"每周", 300:"5 小时", 1440:"每天"}.get(minutes, f"{minutes} 分钟" if minutes else "当前")
+                    windows.append(dict(label=label, left=max(0,100-item["usedPercent"]), reset=item.get("resetsAt")))
+            if not windows:
+                raise RuntimeError
+            return dict(windows=windows, available=result.get("ordinaryUsageAllowed") is not False and
+                        all(w["left"]>0 for w in windows))
+        finally:
+            timer.cancel()
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                providers.terminate(proc)
+            proc.stdout.close()
+
+
+def deepseek():
+    secret = providers.secret()
+    if not secret:
+        return dict(error="待配置密钥")
+    req = urllib.request.Request("https://api.deepseek.com/user/balance",
+                                headers={"Authorization":"Bearer " + secret})
+    try:
+        with urllib.request.build_opener(providers.NoRedirect()).open(req, timeout=15) as response:
+            data = json.load(response)
+    except urllib.error.HTTPError as exc:
+        return dict(error="密钥未通过验证" if exc.code in (401,403) else f"查询失败 HTTP {exc.code}")
+    balances = [{k:entry[k] for k in ("total_balance","currency","granted_balance","topped_up_balance")}
+                for entry in data["balance_infos"]]
+    if not balances:
+        raise RuntimeError
+    return dict(balances=balances, available=bool(data["is_available"]))
+
+
+def google():
+    exe = providers.agy_path()
+    if not exe:
+        return dict(error="未安装反重力 CLI")
+    raw = subprocess.run([exe,"usage","--json"],capture_output=True,encoding="utf8",errors="replace",
+                         timeout=30,check=True,env=providers.cli_env(),cwd=providers.DATA)
+    windows, extra = [], []
+    for line in json.loads(raw.stdout)["response"].splitlines():
+        match = re.search(r"(\d+(?:\.\d+)?)%", line)
+        if not match or "remaining" not in line.lower():
+            continue
+        label = "每周" if "weekly" in line.lower() else "5 小时" if "5" in line[:match.start()] else "当前"
+        reset = None
+        try:
+            reset = datetime.fromisoformat(line.split("\t")[-1].strip()).timestamp()
+        except ValueError:
+            pass
+        item = dict(label=label, left=float(match[1]), reset=reset)
+        if "gemini" in line.lower():
+            windows.append(item)
+        if "claude" in line.lower():
+            extra.append(item)
+    if not windows:
+        raise RuntimeError
+    return dict(windows=windows, claude=extra, available=all(w["left"]>0 for w in windows))
+
+
+class Quotas:
+    def __init__(self):
+        self.data = {}
+        self.fetchers = dict(codex=codex, agy=google, deepseek=deepseek)
+        self.locks = {name:threading.Lock() for name in self.fetchers}
+
+    def read(self, name):
+        with self.locks[name]:
+            previous = self.data.get(name, {})
+            if time.time() - previous.get("checked",0) < 10:
+                return previous
+            try:
+                item = self.fetchers[name]()
+            except Exception:
+                item = dict(error="查询失败，请检查网络或登录")
+            item["checked"] = time.time()
+            self.data[name] = item
+            return item
+
+    def options(self):
+        options = providers.catalog()
+        for name,item in self.data.copy().items():
+            if time.time() - item["checked"] > 300:
+                continue
+            if item.get("available") is False or item.get("error") == "密钥未通过验证":
+                options[name]["ready"] = False
+            if any(w["left"]<=0 for w in item.get("claude", [])):
+                options["claude"]["ready"] = False
+        return options

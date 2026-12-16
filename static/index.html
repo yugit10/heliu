@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>合流 · 多智能体协作台</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<div class="shell">
+<aside id="sidebar">
+  <div class="brand"><img src="/static/logo.svg" alt="">合流<span>HELIU</span><button data-act="menu" aria-label="关闭导航" class="icon mobile" data-icon="close"></button></div>
+  <button class="primary add" data-act="new" data-icon="plus">新建任务</button>
+  <nav>
+    <button data-act="inbox" data-icon="clock">待处理<span id="inboxCount">0</span></button>
+    <button data-act="example" data-icon="book">协作示例</button>
+  </nav>
+  <div class="history-label">任务记录<button aria-label="搜索记录" class="icon" data-act="search" data-icon="search"></button></div>
+  <input type="search" id="search" placeholder="搜索任务" hidden aria-label="搜索任务">
+  <div id="history"></div>
+  <button class="settings-link" data-act="settings" data-icon="gear">设置<kbd>F2</kbd></button>
+  <footer><div class="local" data-icon="monitor"></div><div><b>本地工作区</b><span id="connection">正在连接</span></div><button class="icon" data-act="help" aria-label="使用说明" data-icon="help"></button></footer>
+</aside>
+<button id="shade" data-act="menu" aria-label="关闭侧栏"></button>
+<main>
+  <header><button class="icon" data-icon="panel" aria-label="切换侧栏" data-act="menu"></button>
+    <span>协作台</span><i data-icon="right"></i><b id="page">新建任务</b>
+    <div class="spacer"></div>
+    <div class="quotas" aria-label="账户剩余额度">
+      <button data-act="quotaDetail" data-id="codex"><b>Codex</b><span id="q-codex">查询中</span></button>
+      <button data-act="quotaDetail" data-id="agy"><b>Gemini</b><span id="q-agy">查询中</span></button>
+      <button data-act="quotaDetail" data-id="deepseek"><b>DeepSeek</b><span id="q-deepseek">查询中</span></button>
+      <button data-act="refreshQuota" id="refreshQuota" title="刷新余额和额度" aria-label="刷新余额和额度" data-icon="redo" class="icon"></button>
+    </div>
+    <button data-act="settings" data-icon="gear" class="icon top-settings" aria-label="应用设置"></button></header>
+  <div class="content">
+    <section id="compose">
+      <h1>今天，想让团队完成什么？</h1>
+      <div class="composer">
+        <textarea id="goal" rows="3" maxlength="12000" aria-label="任务目标" placeholder="描述你的目标、背景和交付要求，团队将自动分工、交叉审阅并汇总结果…"></textarea>
+        <div class="actions">
+          <button data-act="team" id="faces"></button>
+          <button data-act="limits" id="strategy" class="quiet"></button>
+          <label class="important"><input type="checkbox" id="important">重要审阅</label>
+          <div class="spacer"></div><small class="shortcut">Ctrl + Enter</small>
+          <button class="primary" id="start" data-act="start">开始协作<i data-icon="arrow"></i></button>
+        </div>
+      </div>
+      <div class="templates"><span>试试</span>
+        <button data-template="0" data-icon="chart">竞品分析</button>
+        <button data-template="1" data-icon="calendar">活动策划</button>
+        <button data-template="2" data-icon="file">研究方案</button>
+      </div>
+    </section>
+    <section id="overview" hidden></section>
+    <section id="workflow">
+      <div class="section-head"><h2>协作流程</h2><span class="count" id="count"></span><div class="spacer"></div>
+        <button class="quiet" id="editTeam" data-act="limits" data-icon="sliders">分工与额度</button></div>
+      <div class="board">
+        <div class="stages"><span>01　任务拆解</span><span>02　并行执行</span><span>03　交叉互审</span><span>04　汇总交付</span></div>
+        <div class="graph">
+          <svg class="links" viewBox="0 0 1000 240" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M120 120 H222 Q250 120 250 92 V82 Q250 54 278 54 H375 M222 120 Q250 120 250 148 V158 Q250 186 278 186 H375"/>
+            <path d="M375 54 H625 M375 186 H625 M375 54 H458 C505 54 495 186 542 186 H625 M375 186 H458 C505 186 495 54 542 54 H625"/>
+            <path d="M625 54 H722 Q750 54 750 82 V92 Q750 120 778 120 H875 M625 186 H722 Q750 186 750 158 V148 Q750 120 778 120"/>
+          </svg>
+          <div id="nodes"></div>
+        </div>
+        <div class="legend" id="legend"></div>
+      </div>
+    </section>
+    <section id="result" hidden></section>
+  </div>
+</main>
+</div>
+<dialog id="dialog"><div class="dialog-head"><h2 id="dialog-title"></h2><button class="icon" data-act="close" aria-label="关闭" data-icon="close"></button></div><div class="dialog-body"><nav id="settings-nav" aria-label="设置分类" hidden></nav><div id="panel"></div></div></dialog>
+<div id="toast" hidden role="status"></div>
+</body></html>

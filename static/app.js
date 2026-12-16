@@ -1,0 +1,561 @@
+'use strict'
+const $ = s => document.querySelector(s)
+const el = (tag, cls='', value='') => {
+  const e=document.createElement(tag)
+  e.className=cls
+  e.textContent=value
+  return e
+}
+const icons={
+  gear:'M10 2h4l.7 2.7 2.1 1.2 2.6-.7 2 3.5-2 2V13l2 2.1-2 3.5-2.7-.6-2 1.2L14 22h-4l-.7-2.8-2.1-1.2-2.6.6-2-3.5 2-2.1v-2.3l-2-2 2-3.5 2.6.7 2.1-1.2zM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0',
+  plus:'M12 5v14M5 12h14', close:'m6 6 12 12M6 18 18 6',
+  users:'M15 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M16 4q6 3 0 7M18 14q4 1 3 6',
+  plug:'m14 4 6 6M18 2l-3 3M22 6l-3 3M3 21l5-5M5 13l6 6M6 14l4-4 4 4-4 4M13 5l-3 3 6 6 3-3',
+  book:'M12 6C8 3 5 4 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6', monitor:'M3 4h18v13H3zM9 21h6M12 17v4',
+  help:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M9 9a3 3 0 1 1 4 3q-1 0-1 2M12 17h.01',
+  panel:'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2M9 3v18', right:'m9 6 6 6-6 6',
+  arrow:'M4 12h16M14 6l6 6-6 6', chart:'M4 20V9M11 20V4M18 20v-7',calendar:'M3 5h18v16H3zM7 3v4m10-4v4M3 10h18',
+  file:'M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h5', sliders:'M4 7h6m4 0h6M4 17h2m4 0h10M10 5v4h4V5zM6 15v4h4v-4z',
+  copy:'M8 8h12v13H8zM4 15V4h12',download:'M4 16v5h16v-5M12 3v13m-5-5 5 5 5-5',
+  stop:'M6 6h12v12H6z', trash:'M3 6h18M9 3h6M6 6l1 15h10l1-15M10 10v7m4-7v7',
+  redo:'M4 10a8 8 0 1 1 1 7M4 4v6h6',check:'m4 12 5 5L20 6',down:'m6 9 6 6 6-6',
+  cursor:'m4 3 6 17 2-7 7-3zM13 14l6 6', clock:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M12 6v6l4 2'
+}
+function icon(name) {
+  const ns='http://www.w3.org/2000/svg', svg=document.createElementNS(ns,'svg'), path=document.createElementNS(ns,'path')
+  svg.setAttribute('viewBox','0 0 24 24')
+  svg.setAttribute('aria-hidden','true')
+  svg.setAttribute('class','glyph')
+  path.setAttribute('d', icons[name])
+  svg.append(path)
+  return svg
+}
+document.querySelectorAll('[data-icon]').forEach(n=>n.prepend(icon(n.dataset.icon)))
+function button(label, action, glyph, cls='quiet') {
+  const b=el('button',cls,label)
+  b.dataset.act=action
+  if(glyph)b.prepend(icon(glyph))
+  return b
+}
+function avatar(role) {
+  const face=el('span','avatar '+role)
+  face.append(el('i','antenna'),el('i','head'),el('i','visor'))
+  return face
+}
+let config,roles,current=null,runs=[],selected='',serial=0,timer,busy=false,preview,previewId=0,confirmed,debounce
+const statusText={done:'已完成',pending:'待执行',running:'执行中',failed:'失败',waiting:'待接力',stopped:'已停止'}
+const templates=[
+  '比较 3 款面向大学生的笔记工具，从学习成本、协作和数据迁移三个维度做一张对比表，给出选择建议。请单独标明需要查证的信息。',
+  '给 30 名大学生设计一场 90 分钟的 AI 入门工作坊。预算为 0 元，现场网络不稳定，要求每组都能交付可展示的成果。',
+  '为“不同复习间隔对记忆效果的影响”设计一项为期四周的研究。列出假设、分组方法、数据记录表和可能的偏差。'
+]
+function notify(msg) {
+  clearTimeout(timer)
+  ;(dialog.open?dialog:document.body).append($('#toast'))
+  $('#toast').textContent=msg
+  $('#toast').hidden=false
+  timer=setTimeout(()=>$('#toast').hidden=true,3800)
+}
+async function api(path, data) {
+  const res=await fetch('/api/'+path, data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+  const body=await res.json()
+  if(!res.ok)throw Error(body.error)
+  return body
+}
+function defaults(){
+  return Object.fromEntries(Object.entries(config.roles).map(([k,r])=>[k,{...r,provider:k==='b'?'agy':k==='a'?'deepseek':'codex'}]))
+}
+function provider(id){return config.providers[id]?.name||({manual:'历史接力',dsh:'DSH',example:'离线示例'}[id]||'待分配')}
+function requestBody(){
+  return {goal:$('#goal').value.trim(),roles,settings:config.settings,important:$('#important').checked}
+}
+async function syncPlan(){
+  const n=++previewId, obj=requestBody()
+  let result
+  try{result=await api('preview',{...obj,goal:obj.goal||'默认任务'})}
+  catch(err){result={error:err.message}}
+  if(n!==previewId)return
+  preview=result
+  showBoard()
+}
+function badge(status){return el('span','badge '+status,statusText[status])}
+function historyList(){
+  $('#inboxCount').textContent=runs.filter(r=>r.attention).length
+  const history=$('#history'), q=$('#search').value.trim().toLowerCase()
+  history.replaceChildren()
+  for(const r of runs.filter(r=>r.goal.toLowerCase().includes(q))){
+    const b=button('','open',null,'history-item '+(r.id===current?.id?'active':''))
+    b.dataset.id=r.id
+    b.title=r.goal+' · '+statusText[r.status]
+    const dot=el('i','dot '+r.status)
+    b.append(dot,el('span','',r.goal))
+    history.append(b)
+  }
+  if(!history.children.length)history.append(el('p','empty',q?'没有匹配的任务':'暂无任务记录'))
+}
+function showBoard(){
+  const team=current?.roles||roles,steps=current?.steps||config.steps
+  const nodes=$('#nodes'),faces=$('#faces')
+  nodes.replaceChildren()
+  faces.replaceChildren(...Object.keys(team).map(avatar),el('span','','4 名成员'),icon('down'))
+  $('#count').textContent=current?Object.values(steps).filter(s=>s.status==='done').length+' / 6 步已完成':'4 名成员 · 6 个步骤'
+  $('#editTeam').hidden=!!current
+  $('#strategy').textContent=config.settings.mode+'分工'
+  for(const [id,s] of Object.entries(steps)){
+    const r=team[s.role],node=button('','step',null,'node '+id+' '+s.status)
+    node.dataset.key=id
+    const row=el('div','node-row'),meta=el('div','meta')
+    meta.append(el('b','',r.name),el('small','',provider(current?(s.provider||r.provider):preview?.plan?.[id])))
+    row.append(avatar(s.role),meta)
+    const foot=el('div','node-foot')
+    foot.append(el('span','',s.title),current?badge(s.status):icon('right'))
+    node.append(row,foot)
+    nodes.append(node)
+  }
+  const legend=$('#legend')
+  const route=current?.routing
+  let tip=current?'点击步骤查看输入和成果':preview?.error||'正在计算分工'
+  if(!current&&preview?.routing){
+    tip=preview.routing.group+'任务 · 最多 '+preview.routing.total+' 次调用（含替补）'
+    if(!config.providers.deepseek.ready)tip+=' · 配置 DeepSeek 后启用三家协作'
+    if($('#important').checked&&!preview.plan.review_a.includes('claude'))tip+=' · Claude 未启用，沿用常规互审'
+  }
+  if(route)tip=route.group+'任务 · 已发起 '+route.attempts.length+' / '+route.total+' 次调用 · 点击步骤查看详情'
+  legend.replaceChildren(icon('cursor'),el('span','',tip))
+}
+function render(){
+  const r=current, demo=r?.id==='example'
+  $('#page').textContent=r?(demo?'协作示例':'任务详情'):'新建任务'
+  $('#compose').hidden=!!r
+  $('#overview').hidden=!r
+  $('#result').hidden=!r
+  historyList()
+  showBoard()
+  if(!r)return
+  const head=el('div','section-head')
+  head.append(el('h2','',demo?'AI 工作坊策划 · 离线示例':'任务目标'),badge(r.status),el('div','spacer'))
+  if(['running','waiting'].includes(r.status)) head.append(button('停止','stop','stop','outline'))
+  else{
+    if(['stopped','failed'].includes(r.status))head.append(button('继续','resume','redo','primary'))
+    head.append(button('复用目标','reuse','copy','outline'))
+    if(!demo){const del=button('','delete','trash','icon');del.title='删除任务';head.append(del)}
+  }
+  $('#overview').replaceChildren(head,el('p','goal',r.goal))
+  const result=$('#result')
+  result.replaceChildren()
+  const pending=Object.entries(r.steps).filter(([,s])=>['waiting','failed','running'].includes(s.status))
+  if(r.status==='done'){
+    const bar=el('div','section-head')
+    bar.append(el('h2','','最终成果'),el('div','spacer'),button('复制','copy','copy'),button('导出记录','export','download','outline'))
+    result.append(bar,markdown(r.steps.final.output))
+  }else if(r.status==='stopped'){
+    result.append(el('p','','任务已停止。继续时将保留已完成的成果。'))
+  }else for(const [key,s] of pending){
+    const b=button('','step',null,'taskline')
+    b.dataset.key=key
+    b.append(badge(s.status),el('b','',s.title),el('span','',s.error||(s.status==='waiting'?'点击复制指令并粘贴回答':provider(s.provider||r.roles[s.role].provider))),icon('right'))
+    result.append(b)
+  }
+}
+function markdown(text){
+  const box=el('article','paper')
+  let code
+  for(const line of text.split('\n')){
+    if(line.startsWith('```')){
+      if(code)code=null
+      else{code=el('pre');box.append(code)}
+      continue
+    }
+    if(code){code.textContent+=line+'\n';continue}
+    if(!line.trim())continue
+    const tag=/^#{1,6} /.test(line)?'h3':'p'
+    const p=el(tag), parts=line.replace(/^#{1,6} /,'').replace(/^[-*] /,'• ').split('**')
+    parts.forEach((v,i)=>p.append(i%2?el('strong','',v):document.createTextNode(v)))
+    box.append(p)
+  }
+  return box
+}
+const dialog=$('#dialog'),panel=$('#panel')
+function modal(title){
+  $('#settings-nav').hidden=true
+  dialog.classList.remove('config')
+  $('#dialog-title').textContent=title
+  panel.replaceChildren()
+  if(!dialog.open)dialog.showModal()
+  panel.scrollTop=0
+}
+const pages={models:['模型与密钥','plug'],limits:['分工与额度','sliders'],team:['团队角色','users'],privacy:['数据与隐私','monitor'],help:['使用指南','book']}
+function settingsPage(id){
+  modal('设置')
+  dialog.classList.add('config')
+  const nav=$('#settings-nav')
+  nav.hidden=false
+  nav.replaceChildren()
+  for(const [key,[label,glyph]] of Object.entries(pages)){
+    const link=button(label,key,glyph,key===id?'chosen':'')
+    if(key===id)link.setAttribute('aria-current','page')
+    nav.append(link)
+  }
+  nav.append(el('small','','合流　v0.2.0'))
+  panel.append(el('h2','subtitle',pages[id][0]))
+}
+function privacy(){
+  settingsPage('privacy')
+  panel.append(markdown('## 本机存储\n任务和上游成果以明文存放在 .local/runs.sqlite。删除任务只影响本机的合流记录。团队配置、额度策略和反重力模型列表在 .local 目录中。\n## 密钥保护\n勾选加密保存后，只有当前 Windows 用户的本机环境可解密。可在「模型与密钥」清除。环境变量需在系统中单独管理。\n## 跨服务传递\n目标、角色和所需的上游资料会传给参与该步的服务商。调用上限为 0 的渠道不参与新任务。CLI 可能另存历史，反重力通过进程参数接收指令。\n## 额度查询\n打开应用时和每隔五分钟查询已配置渠道的用量。只查询账户数据，不发起生成任务。'))
+  const row=el('label','remember'),toggle=el('input')
+  toggle.type='checkbox';toggle.checked=localStorage.getItem('mask')==='1'
+  toggle.onchange=()=>{localStorage.setItem('mask',toggle.checked?'1':'0');maskAmounts()}
+  row.append(toggle,document.createTextNode('在顶部隐藏 DeepSeek 余额数值'))
+  panel.append(row)
+}
+function maskAmounts(){
+  const target=$('#q-deepseek')
+  if(target.dataset.amount)target.textContent=localStorage.getItem('mask')==='1'?'••••':target.dataset.amount
+}
+function teamForm(focus){
+  settingsPage('team')
+  const form=el('form')
+  const top=el('p','hint','名称和职责用于所有新任务。模型偏好在「分工与额度 → 自定义」下生效，自动模式按任务类型分配。')
+  form.append(top)
+  for(const [id,r] of Object.entries(roles)){
+    const row=el('fieldset','member')
+    const head=el('div','row')
+    const name=el('input'),providerSelect=el('select'),brief=el('textarea')
+    name.name=id+'-name';name.value=r.name;name.required=true;name.maxLength=16
+    providerSelect.name=id+'-provider'
+    for(const [key,p] of Object.entries(config.providers)){
+      if(key==='claude')continue
+      const option=new Option(p.name+(p.ready?'':key==='deepseek'?' · 待配置':' · 未安装'),key)
+      providerSelect.append(option)
+    }
+    providerSelect.value=r.provider
+    brief.name=id+'-brief';brief.value=r.brief;brief.maxLength=500;brief.required=true;brief.rows=2
+    for(const [node,label] of [[name,'名称'],[providerSelect,'接入'],[brief,'职责']])node.setAttribute('aria-label',id+label)
+    head.append(avatar(id),name,providerSelect)
+    row.append(head,brief)
+    form.append(row)
+  }
+  const bar=el('div','bottom')
+  const reset=button('恢复默认','reset')
+  reset.type='button'
+  const save=el('button','primary','保存团队')
+  bar.append(reset,el('div','spacer'),save)
+  form.append(bar)
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    const next=defaults()
+    for(const [id,r] of Object.entries(next)){
+      for(const k of Object.keys(r)){
+        r[k]=form.elements[id+'-'+k].value.trim()
+        if(!r[k])return notify('请完整填写角色信息')
+      }
+    }
+    try{await api('team',next)}catch(err){notify(err.message);return}
+    roles=next
+    dialog.close();await syncPlan();notify('团队已保存，下次发起任务时生效')
+  }
+  panel.append(form)
+  if(focus)form.elements[focus+'-provider'].focus()
+}
+function models(){
+  settingsPage('models')
+  panel.append(el('p','hint','只使用自动渠道。CLI 按本机登录调用，DeepSeek 使用独立的官方密钥。'))
+  for(const [key,p] of Object.entries(config.providers)){
+    const line=el('div','row')
+    line.append(el('b','',p.name),el('span','badge '+(p.ready?'done':'pending'),key==='deepseek'?(p.ready?'已配置':'待配置'):p.ready?'已检测到':'未检测到'))
+    panel.append(line,el('p','hint',p.note))
+    if(key==='deepseek'){
+      const bar=el('div','row'),input=el('input')
+      input.id='secret';input.type='password';input.autocomplete='off';input.placeholder='粘贴 DeepSeek 官方 API 密钥'
+      bar.append(input,button('保存','applyKey',null,'primary'))
+      if(p.ready)bar.append(button('清除','clearKey'))
+      const remember=el('label','remember'),box=el('input')
+      box.type='checkbox';box.id='remember';box.checked=true
+      remember.append(box,document.createTextNode('用当前 Windows 账号加密保存在本机'))
+      panel.append(bar,remember)
+    }
+  }
+  const g=config.google
+  if(g.checked)panel.append(el('p','hint','模型列表更新于 '+new Date(g.checked*1000).toLocaleString()))
+  const options=el('div','row')
+  options.append(button('刷新反重力模型','google','redo','outline'),button('三家联调','trial','check','outline'))
+  panel.append(options)
+}
+function help(){
+  settingsPage('help')
+  panel.append(markdown('## 1　连接模型\nCodex 与反重力沿用本机登录。在「模型与密钥」保存 DeepSeek 官方 API 密钥，可选 Windows 本机加密。反重力可用模型以 CLI 刷新结果为准。\n## 2　设置分工\n通用任务默认由 Codex 规划并汇总，DeepSeek 做分析，Gemini 写方案，执行双方互审。自动模式按关键词识别开发与写作，也可直接指定策略。重要审阅只有在检测到 Claude、上限为 1 且勾选时才启用。\n## 3　控制用量\n每次发起任务前可预览分工。额度以合流发起的步骤次数计算，实际计费按服务商规则。失败、替补、停止后重新发起都计入上限，继续同一个任务不会重置额度。\n## 4　跟踪结果\n点击任一节点查看上下游交付和替补记录。异常时自动避开失败渠道，预算不足时停止。已完成的任务可导出 Markdown。\n## 数据范围\n处理文本任务。目标、角色分工和相应上游成果会发送到所选和替补服务商。任务保存在本机，CLI 也可能保留历史。请不要将密钥或敏感资料写在任务里。'))
+}
+function limits(){
+  settingsPage('limits')
+  const mode=el('select'),total=el('select')
+  mode.id='mode';total.id='total'
+  for(const name of ['自动','通用','开发','写作','自定义'])mode.append(new Option(name+'分工',name))
+  for(const n of [8,7,6])total.append(new Option('总计最多 '+n+' 次',String(n)))
+  mode.value=config.settings.mode;total.value=config.settings.total
+  const bar=el('div','row')
+  bar.append(mode,total)
+  const tip=el('p','hint')
+  mode.onchange=()=>tip.textContent={
+    自动:'根据目标关键词选择通用、开发或写作策略，优先由不同模型交叉核查。',
+    通用:'优先由 Codex 规划和汇总，DeepSeek 分析约束，Gemini 编写方案。',
+    开发:'优先把技术方案与定稿交给 Codex，DeepSeek 梳理约束，Gemini 复核两份结果。',
+    写作:'优先由 Gemini 起草和定稿，DeepSeek 整理材料，Codex 核对要求。',
+    自定义:'按「团队成员」中的角色偏好分配。受额度和交叉审查独立性约束，最终分工以预览为准。'
+  }[mode.value]
+  mode.onchange()
+  panel.append(bar,tip,el('b','','每个任务的调用上限'))
+  for(const [k,p] of Object.entries(config.providers)){
+    const row=el('label','summary-row'),cap=el('input','cap')
+    cap.type='number';cap.min=0;cap.max=k==='claude'?1:8;cap.value=config.settings.limits[k];cap.id='cap-'+k
+    row.append(el('span','',p.name+(p.ready?'':' · 暂不可用')),cap)
+    panel.append(row)
+  }
+  panel.append(el('p','hint','每项任务有 6 步，另可预留 0–2 次自动替补。设为 0 可禁用渠道。Claude 只在勾选「重要审阅」时审阅 B，最多 1 次。此处控制调用次数，实际 token 消耗按服务商结算。'),button('保存策略','saveLimits',null,'primary'))
+}
+async function stepDetail(key){
+  const r=current,s=r.steps[key],member=r.roles[s.role]
+  selected=key
+  modal(s.title+' · '+member.name)
+  const row=el('div','row')
+  row.append(avatar(s.role),el('b','',provider(s.provider||member.provider)),badge(s.status))
+  panel.append(row,el('p','hint',member.brief))
+  if(s.error)panel.append(el('p','error',s.error))
+  for(const old of s.previous||[])panel.append(el('p','hint','曾指派给 '+provider(old.provider)+'　'+old.error))
+  if(!r.routing&&(s.status==='waiting'||s.status==='failed')){
+    const bar=el('div','row'), select=el('select')
+    select.id='target'
+    for(const [id,p] of Object.entries(config.providers)){
+      if(id!=='claude'&&p.ready&&id!==(s.provider||member.provider))select.append(new Option(p.name,id))
+    }
+    bar.append(select,button('改派此步','reroute',null,'outline'))
+    if(select.options.length)panel.append(bar)
+  }
+  if(s.needs.length)panel.append(el('p','hint','接收自　'+s.needs.map(k=>r.steps[k].title).join('、')))
+  if(s.output)panel.append(button('复制成果','copyStep','copy'),markdown(s.output))
+  if(s.status==='pending')panel.append(el('p','hint','上游完成后自动开始。'))
+  if(r.id==='example'||s.status==='pending')return
+  const data=await api('runs/'+r.id+'/prompt/'+key)
+  if(current?.id!==r.id||selected!==key||!dialog.open)return
+  const details=el('details')
+  details.append(el('summary','','查看本轮指令'),el('pre','',data.prompt))
+  if(s.status==='waiting'){
+    const copy=button('复制指令','copyPrompt','copy','outline')
+    copy.onclick=()=>copyText(data.prompt)
+    const reply=el('textarea','reply')
+    reply.placeholder='将聊天应用返回的成果粘贴在这里…'
+    reply.maxLength=60000
+    reply.rows=8
+    panel.append(copy,details,reply,button('提交并继续','submit','arrow','primary'))
+  }else panel.append(details)
+}
+async function copyText(value){
+  try{await navigator.clipboard.writeText(value);notify('已复制')}
+  catch{modal('请手动复制');const area=el('textarea','reply');area.rows=12;area.value=value;panel.append(area);area.select()}
+}
+function download(){
+  const text=['# 任务目标',current.goal,...Object.values(current.steps).flatMap(s=>{
+    const r=current.roles[s.role]
+    return ['## '+s.title+' · '+r.name+' · '+provider(s.provider||r.provider),s.output]
+  })].join('\n\n')
+  const a=el('a')
+  a.href=URL.createObjectURL(new Blob([text],{type:'text/markdown;charset=utf-8'}))
+  a.download='合流-'+current.id.slice(0,8)+'.md';a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+function navigate(r){
+  serial++
+  dialog.close()
+  current=r
+  if(!r)syncPlan()
+  document.body.classList.remove('expanded')
+  render()
+  window.scrollTo(0,0)
+}
+async function update(action,data={}){
+  const r=await api('runs/'+current.id+'/'+action,data)
+  navigate(action==='delete'?null:r)
+  await refresh()
+}
+async function confirmStart(trial=false){
+  const obj=requestBody()
+  if(trial){
+    if(!config.providers.deepseek.ready)return notify('请先保存 DeepSeek 官方密钥')
+    obj.important=false
+    obj.goal='三家自动联调 · 24 人分为 4 组，线下读书会只有 30 分钟，无网且不能花钱。原方案是 5 分钟签到、12 分钟在线视频、每组展示 4 分钟、3 分钟总结。算清超时量，给出离线且每组都能展示的 30 分钟安排和验收条件。只使用文字，每步不超过 180 字。'
+    obj.settings={mode:'通用',limits:{codex:2,agy:2,deepseek:2,claude:0},total:6}
+  }
+  if(!obj.goal){$('#goal').focus();notify('先写下你想完成的任务');return}
+  const {plan,routing}=await api('preview',obj)
+  confirmed={...obj,plan,trial}
+  modal(trial?'确认三家联调':'确认协作 · '+routing.group+'任务')
+  if(trial)panel.append(el('p','hint','用虚构读书会题目执行全流程，不使用 Claude。仅此次采用下列独立限额，不自动重试。'))
+  for(const [key,cap] of Object.entries(routing.allowed)){
+    const steps=Object.keys(plan).filter(k=>plan[k]===key)
+    const row=el('div','summary-row')
+    row.append(el('b','',provider(key)),el('span','',steps.map(k=>config.steps[k].title).join('、')||'仅作替补'),el('small','',steps.length+' / '+cap+' 次'))
+    panel.append(row)
+  }
+  if(!config.providers.deepseek.ready)panel.append(el('p','hint','未配置 DeepSeek 密钥，本次不使用 DeepSeek。'))
+  panel.append(el('p','hint','本次最多 '+routing.total+' 次，含自动替补。目标和上游资料会传给上述服务。'+(routing.allowed.deepseek?'DeepSeek API 按实际用量计费。':'')),button('确认开始','confirm','arrow','primary'))
+}
+async function act(b){
+  const action=b.dataset.act
+  if(b.dataset.template){$('#goal').value=templates[+b.dataset.template];await syncPlan();$('#goal').focus();return}
+  if(action!=='menu')document.body.classList.remove('expanded')
+  switch(action){
+    case 'menu':document.body.classList.toggle(matchMedia('(max-width: 850px)').matches?'expanded':'compact');break
+    case 'search':$('#search').hidden=!$('#search').hidden;$('#search').value='';historyList();$('#search').focus();break
+    case 'help':help();break
+    case 'models':case 'settings':models();break
+    case 'trial':await confirmStart(true);break
+    case 'privacy':privacy();break
+    case 'applyKey':case 'clearKey':{
+      if(action==='clearKey'&&!confirm('清除合流保存的 DeepSeek 密钥？已提交的调用不受影响。'))return
+      const key=action==='clearKey'?'':$('#secret').value.trim()
+      if(!key&&action==='applyKey')return notify('请输入 API 密钥')
+      config.providers=await api('key',{key,save:$('#remember').checked})
+      models();loadQuota('deepseek');await syncPlan();notify(key?'密钥已设置，正在查询余额':'已清除本机保存的密钥');break
+    }
+    case 'quotaDetail':quotaDetail(b.dataset.id);break
+    case 'refreshQuota':refreshQuotas();break
+    case 'limits':limits();break
+    case 'saveLimits':{
+      const limits={}
+      for(const k of Object.keys(config.providers))limits[k]=Number($('#cap-'+k).value)
+      config.settings=await api('settings',{mode:$('#mode').value,total:Number($('#total').value),limits})
+      dialog.close();await syncPlan();notify('分工策略已保存');break
+    }
+    case 'google':{
+      b.textContent='正在检测…'
+      try{Object.assign(config,await api('google',{}));models();loadQuota('agy');await syncPlan()}
+      finally{b.textContent='刷新反重力模型和额度'}
+      break
+    }
+    case 'team':teamForm();break
+    case 'inbox':{
+      modal('待处理')
+      for(const task of runs.filter(r=>r.attention)){
+        const item=button('','open',null,'taskline')
+        item.dataset.id=task.id
+        item.append(badge(task.attention),el('span','',task.goal),icon('right'))
+        panel.append(item)
+      }
+      if(!panel.children.length)panel.append(el('p','hint','没有待接力或需要重试的任务。'))
+      break
+    }
+    case 'reroute':{
+      const target=$('#target').value
+      if(confirm('此步将交给 '+provider(target)+'，继续后会自动调度后续步骤，可能产生费用。确认改派？'))await update('reroute',{key:selected,provider:target})
+      break
+    }
+    case 'reset':{
+      const saved=roles;roles=defaults();teamForm();roles=saved;break
+    }
+    case 'close':dialog.close();break
+    case 'new':navigate(null);$('#goal').focus();break
+    case 'reuse':$('#goal').value=current.goal;navigate(null);$('#goal').focus();break
+    case 'example':navigate(config.example);break
+    case 'open':navigate(await api('runs/'+b.dataset.id));break
+    case 'step':if(current)await stepDetail(b.dataset.key);else teamForm(config.steps[b.dataset.key].role);break
+    case 'start':await confirmStart();break
+    case 'confirm':{
+      const created=await api('runs',confirmed)
+      if(!confirmed.trial)$('#goal').value=''
+      navigate(created);await refresh();break
+    }
+    case 'stop':case 'resume':await update(action);break
+    case 'delete':if(confirm('删除此任务及所有步骤记录？'))await update('delete');break
+    case 'copy':await copyText(current.steps.final.output);break
+    case 'copyStep':await copyText(current.steps[selected].output);break
+    case 'export':download();break
+    case 'submit':await update('submit',{key:selected,output:$('.reply').value});break
+  }
+}
+async function refresh(){
+  const token=serial
+  const list=await api('runs')
+  if(token!==serial)return
+  runs=list;historyList()
+  if(current&&['running','waiting'].includes(current.status)){
+    const next=await api('runs/'+current.id)
+    if(token!==serial)return
+    const changed=Object.keys(next.steps).some(k=>next.steps[k].status!==current.steps[k].status||current.steps[k].provider!==next.steps[k].provider)
+    if(changed){
+      const refreshStep=dialog.open&&$('#dialog-title').textContent.startsWith(next.steps[selected]?.title+' ·')&&current.steps[selected].status!==next.steps[selected].status
+      current=next;render()
+      if(['done','failed'].includes(next.status))refreshQuotas()
+      if(refreshStep)await stepDetail(selected)
+    }
+  }
+  $('#connection').textContent='服务在线'
+}
+const quotas={}, qVersion={}
+function money(b,value){
+  return (b.currency==='CNY'?'¥':b.currency==='USD'?'$':b.currency+' ')+value
+}
+async function loadQuota(id){
+  const n=qVersion[id]=(qVersion[id]||0)+1
+  const target=$('#q-'+id)
+  let data
+  try{data=await api('quota/'+id,{})}catch{data={error:'查询失败'}}
+  if(qVersion[id]!==n)return
+  quotas[id]=data
+  target.textContent=data.error||(data.balances?data.balances.map(b=>money(b,b.total_balance)).join(' / '):data.windows.map(w=>w.label+'剩 '+w.left+'%').join(' · '))
+  target.className=data.error||data.available===false?'warn':''
+  if(id==='deepseek'){target.dataset.amount=data.balances?target.textContent:'';maskAmounts()}
+  target.title=data.checked?'更新于 '+new Date(data.checked*1000).toLocaleTimeString():''
+  if(!current)syncPlan()
+}
+async function refreshQuotas(){
+  const b=$('#refreshQuota')
+  if(b.disabled)return
+  b.disabled=true
+  try{await Promise.all(['deepseek','codex','agy'].map(loadQuota))}
+  finally{b.disabled=false}
+}
+function quotaDetail(id){
+  const data=quotas[id]
+  if(id==='deepseek'&&!config.providers.deepseek.ready){models();return}
+  modal(provider(id)+' · 账户额度')
+  if(!data){panel.append(el('p','hint','查询中，稍后再试。'));return}
+  if(data.error)panel.append(el('p','hint',data.error))
+  for(const w of [...(data.windows||[]),...(data.claude||[]).map(w=>({...w,label:'Claude · '+w.label}))]){
+    panel.append(el('b','',w.label+'剩余 '+w.left+'%'),el('p','hint',w.reset?'重置于 '+new Date(w.reset*1000).toLocaleString():'未提供重置时间'))
+  }
+  for(const b of data.balances||[]){
+    panel.append(el('b','','余额 '+money(b,b.total_balance)),el('p','hint','充值 '+money(b,b.topped_up_balance)+' · 赠送 '+money(b,b.granted_balance)))
+  }
+  if(data.available===false)panel.append(el('p','error','当前额度不足，新任务暂时跳过此渠道。'))
+  if(data.checked)panel.append(el('p','hint','更新于 '+new Date(data.checked*1000).toLocaleString()+' · 每 5 分钟自动刷新'))
+  panel.append(button('模型与密钥','models','plug','outline'))
+}
+async function init(){
+  config=await api('setup')
+  roles=defaults()
+  try{
+    const prefs=config.team
+    if(prefs&&Object.keys(roles).every(k=>config.providers[prefs[k]?.provider]))roles=prefs
+  }catch{}
+  document.addEventListener('click',async e=>{
+    const b=e.target.closest('[data-act],[data-template]')
+    if(!b||busy)return
+    busy=true
+    try{await act(b)}catch(err){notify(err.message)}finally{busy=false}
+  })
+  $('#goal').onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter')$('#start').click()}
+  document.addEventListener('keydown',e=>{
+    if(!dialog.open&&(e.key==='F2'||(e.ctrlKey&&(e.code==='Comma'||e.key===','||e.key==='，')))){e.preventDefault();models()}
+  })
+  $('#search').oninput=historyList
+  $('#goal').oninput=()=>{clearTimeout(debounce);debounce=setTimeout(syncPlan,300)}
+  $('#important').onchange=syncPlan
+  await syncPlan()
+  dialog.onclick=e=>{if(e.target===dialog)dialog.close()}
+  render()
+  await refresh()
+  refreshQuotas()
+  setInterval(refreshQuotas,300000)
+  setInterval(()=>{if(!busy)refresh().catch(()=>$('#connection').textContent='连接中断')},2000)
+}
+init().catch(()=>notify('服务连接失败，请检查本地服务并刷新'))

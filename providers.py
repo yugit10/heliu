@@ -1,0 +1,225 @@
+"""Local CLI adapters. User content is never interpolated into shell commands."""
+import os
+import json
+import urllib.request
+import urllib.error
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import re
+import credentials
+from pathlib import Path
+
+HIDDEN = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+SLOTS = threading.BoundedSemaphore(3)
+_key = ""
+DATA = Path(__file__).resolve().parent / ".local"
+KEY_PATH = DATA / "deepseek.dpapi"
+_saved = False
+
+
+def restore():
+    global _key, _saved
+    try:
+        _key = credentials.load(KEY_PATH)
+        _saved = bool(_key)
+    except (OSError, ValueError):
+        _key, _saved = "", False
+
+
+def set_key(key, save=None):
+    global _key, _saved
+    if not isinstance(key, str) or (key and (not key.isascii() or not key.isprintable()
+                                           or " " in key or not 12 <= len(key) <= 512)):
+        raise ValueError("请检查密钥格式")
+    if save is not None:
+        credentials.store(KEY_PATH, key if save else "")
+    _key, _saved = key, bool(key and save)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def secret():
+    return _key or os.getenv("DEEPSEEK_API_KEY")
+
+
+def deepseek(prompt):
+    token = secret()
+    if not token:
+        raise ValueError("请先在模型接入中填写 DeepSeek API 密钥")
+    body = dict(model="deepseek-flash", messages=[dict(role="user", content=prompt)],
+                max_tokens=8192, stream=False)
+    req = urllib.request.Request("https://api.deepseek.com/chat/completions",
+                                data=json.dumps(body).encode("utf-8"),
+                                headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    try:
+        with urllib.request.build_opener(NoRedirect()).open(req, timeout=300) as response:
+            content = json.load(response)["choices"][0]
+            if content.get("finish_reason") != "stop":
+                raise ValueError
+            return content["message"]["content"]
+    except urllib.error.HTTPError as e:
+        raise ValueError(f"DeepSeek API 返回 HTTP {e.code}，请检查授权、余额和用量。") from None
+    except Exception:
+        raise ValueError("DeepSeek API 未返回完整结果，请检查网络和任务长度。") from None
+
+
+def agy_path():
+    for path in [DATA / "agy.exe",
+                 Path.home() / "AppData/Local/agy/bin/agy.exe"]:
+        if path.is_file():
+            return str(path)
+    return shutil.which("agy")
+
+
+def cli_env():
+    env = os.environ.copy()
+    for private in ("HELIU_SESSION", "DEEPSEEK_API_KEY"):
+        env.pop(private, None)
+    if os.name == "nt":
+        from urllib.request import getproxies_registry
+        for scheme, proxy in getproxies_registry().items():
+            if scheme in ("http", "https"):
+                env.setdefault(scheme.upper() + "_PROXY", proxy)
+        env["NO_PROXY"] = env.get("NO_PROXY", "") + ",localhost,127.0.0.1"
+    return env
+
+
+def google_info():
+    try:
+        data = json.loads((DATA / "google.json").read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return {}
+        return data
+    except (ValueError, OSError):
+        return {}
+
+
+def refresh_google():
+    exe = agy_path()
+    if not exe:
+        raise ValueError("未安装反重力 CLI")
+    def query(*args):
+        return subprocess.run([exe, *args], capture_output=True, encoding="utf-8",
+            errors="replace", timeout=35, check=True, creationflags=HIDDEN,
+            env=cli_env(), cwd=DATA).stdout
+    try:
+        listing = query("models")
+        ids = re.findall(r"^(?:gemini|claude)-[\w.-]+(?=\s)", listing, re.M)
+        if not ids:
+            raise ValueError
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise ValueError("未能获取模型列表，请检查反重力 CLI 登录和网络。") from None
+    info = dict(ids=ids, checked=time.time(), weekly={})
+    try:
+        message = json.loads(query("usage", "--json"))["response"]
+        for line in message.splitlines():
+            if "Weekly Limit Remaining" not in line:
+                continue
+            number = re.search(r"(\d+(?:\.\d+)?)%", line)
+            if number:
+                for name in ("gemini", "claude"):
+                    if name in line.lower():
+                        info["weekly"][name] = float(number[1])
+    except (OSError, ValueError, KeyError, AttributeError, subprocess.SubprocessError):
+        pass
+    (DATA / "google.json").write_text(json.dumps(info), encoding="utf-8")
+    return info
+
+
+def catalog():
+    info = google_info()
+    ids = info.get("ids", [])
+    gemini = next((x for x in ids if x.startswith("gemini-") and x.endswith("-medium")),
+                  next((x for x in ids if x.startswith("gemini-")), None))
+    claude = next((x for x in ids if x.startswith("claude-")), None)
+    location = "已用 Windows 加密保存" if _saved else "当前会话" if _key else "环境变量" if os.getenv("DEEPSEEK_API_KEY") else "尚未配置"
+    return {
+        "codex": dict(name="Codex", ready=bool(shutil.which("codex")),
+                      note="使用本机 ChatGPT 订阅与 Codex 默认模型。"),
+        "deepseek": dict(name="DeepSeek API", ready=bool(_key or os.getenv("DEEPSEEK_API_KEY")), saved=_saved,
+                         note=f"直连官方 deepseek-flash，按实际用量付费。密钥状态 · {location}。"),
+        "agy": dict(name="Gemini", ready=bool(agy_path() and gemini), model=gemini,
+                    note=gemini or "请刷新反重力模型列表。"),
+        "claude": dict(name="Claude", ready=bool(agy_path() and claude), model=claude,
+                       note=claude or "反重力 CLI 暂未提供 Claude，不会占用额度。"),
+    }
+
+
+def terminate(proc):
+    if proc.poll() is None:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                           capture_output=True, creationflags=HIDDEN)
+        else:
+            proc.kill()
+    proc.communicate()
+
+
+def invoke(role, prompt, stop):
+    while not SLOTS.acquire(timeout=0.2):
+        if stop.is_set():
+            return ""
+    try:
+        if stop.is_set():
+            return ""
+        if role["provider"] == "deepseek":
+            return deepseek(prompt)
+        with tempfile.TemporaryDirectory(prefix="confluence-") as work:
+            return run_cli(role, prompt, stop, work)
+    finally:
+        SLOTS.release()
+
+
+def run_cli(role, prompt, stop, work):
+    provider = role["provider"]
+    if provider not in ("codex", "claude", "agy"):
+        raise ValueError("未知模型接入方式")
+    exe = agy_path() if provider != "codex" else shutil.which(provider)
+    if not exe:
+        raise ValueError(f"找不到 {provider}，请检查安装和 PATH。")
+    result = Path(work) / "answer.txt"
+    args = [exe, "exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",
+            "--sandbox", "read-only", "--color", "never", "-o", "answer.txt", "-"]
+    if provider in ("agy", "claude"):
+        model = catalog()[provider].get("model")
+        if not model:
+            raise ValueError("反重力当前不提供该模型")
+        if os.name == "nt" and (not exe.lower().endswith(".exe") or
+                                len(subprocess.list2cmdline([prompt]).encode("utf-16-le")) > 62000):
+            raise ValueError("需要 agy.exe 且指令不超过约 3 万字。请缩短输入。")
+        args = [exe, "--model", model, "--mode", "plan", "--disable-slash-commands", "-p", prompt]
+    env = cli_env()
+    proc = subprocess.Popen(args, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, creationflags=HIDDEN, env=env)
+    data = prompt.encode("utf-8") if provider == "codex" else b""
+    deadline = time.monotonic() + 600
+    try:
+        while not stop.is_set():
+            try:
+                out, err = proc.communicate(data, timeout=0.5)
+                break
+            except subprocess.TimeoutExpired:
+                data = None
+                if time.monotonic() > deadline:
+                    raise TimeoutError("单步超过 10 分钟，请稍后继续。")
+        else:
+            return ""
+        if proc.returncode != 0 or (provider == "codex" and not result.exists()):
+            detail = err.decode("utf-8", errors="replace").lower()
+            if "rate limit" in detail or "usage limit" in detail:
+                raise ValueError(f"{provider} 用量受限，请稍后重试。")
+            if any(s in detail for s in ("unauthorized", "sign in", "authentication", "login", "401")):
+                raise ValueError(f"请检查 {provider} 的本机登录或授权后继续。")
+            raise ValueError(f"{provider} 未交付结果（退出码 {proc.returncode}），请检查登录、网络及 CLI 版本。")
+        if provider != "codex":
+            return out.decode("utf-8-sig", errors="replace")
+        return result.read_text(encoding="utf-8-sig")
+    finally:
+        if proc.poll() is None:
+            terminate(proc)

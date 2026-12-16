@@ -1,0 +1,189 @@
+import json
+import sqlite3
+import threading
+import time
+import uuid
+from contextlib import closing
+from copy import deepcopy
+
+from workflow import build_prompt, new_steps
+from routing import allocate
+
+
+class Engine:
+    """Serialize state transitions. Never hold the lock during inference."""
+
+    def __init__(self, path, invoke):
+        self.path = path
+        self.invoke = invoke
+        self.lock = threading.RLock()
+        self.stops = {}
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, body TEXT)")
+            for rid, body in db.execute("SELECT id,body FROM runs").fetchall():
+                run = json.loads(body)
+                if run["status"] == "running":
+                    self._stop(run, "上次服务中断，可继续未完成的步骤。")
+                    self.save(run)
+
+    def save(self, run):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("INSERT OR REPLACE INTO runs VALUES (?,?)",
+                       (run["id"], json.dumps(run, ensure_ascii=False)))
+
+    def get(self, rid):
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute("SELECT body FROM runs WHERE id=?", (rid,)).fetchone()
+        if not row:
+            raise KeyError("任务不存在")
+        return json.loads(row[0])
+
+    def history(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            rows = db.execute("""SELECT id,substr(json_extract(body,'$.goal'),1,64),
+                json_extract(body,'$.status'),json_extract(body,'$.created'),
+                (SELECT json_extract(value,'$.status') FROM json_each(body,'$.steps')
+                 WHERE json_extract(value,'$.status') IN ('failed','waiting') LIMIT 1)
+                FROM runs ORDER BY 4 DESC""")
+            return [dict(id=i, goal=g, status=s, created=t, attention=a) for i, g, s, t, a in rows]
+
+    def start(self, goal, roles, routing=None):
+        with self.lock:
+            run = dict(id=uuid.uuid4().hex, goal=goal, roles=deepcopy(roles),
+                       steps=new_steps(), created=time.time(), status="running")
+            if routing:
+                run["routing"] = deepcopy(routing)
+                if not allocate(run["routing"], run["steps"]):
+                    raise ValueError("可用渠道的调用上限不足以完成六步，请调整分工与额度。")
+            self.advance(run)
+            return run
+
+    def advance(self, run):
+        rid = run["id"]
+        steps = run["steps"]
+        routing = run.get("routing")
+        if routing:
+            plan = allocate(routing, steps)
+            if plan is None:
+                for s in steps.values():
+                    if s["status"] == "pending" and all(steps[d]["status"] == "done" for d in s["needs"]):
+                        s.update(status="failed", ended=time.time(), error="可用渠道或剩余调用次数不足。已保留成果，请检查上次错误和额度。")
+            else:
+                for k, provider in plan.items():
+                    steps[k]["provider"] = provider
+        jobs = []
+        for key, step in steps.items():
+            if step["status"] != "pending" or not all(steps[d]["status"] == "done" for d in step["needs"]):
+                continue
+            role = run["roles"][step["role"]]
+            if step.get("provider"):
+                role = dict(role, provider=step["provider"])
+            step["started"] = time.time()
+            if role["provider"] == "manual":
+                step["status"] = "waiting"
+            else:
+                step["status"] = "running"
+                if routing:
+                    routing["attempts"].append(dict(key=key, provider=role["provider"], time=step["started"]))
+                stop = self.stops.setdefault(rid, threading.Event())
+                jobs.append((rid, key, role, build_prompt(run, key), stop))
+        states = {s["status"] for s in steps.values()}
+        run["status"] = next((s for s in ("running", "waiting", "failed") if s in states), "done")
+        if run["status"] != "running":
+            self.stops.pop(rid, None)
+        self.save(run)
+        for args in jobs:
+            threading.Thread(target=self.execute, args=args, daemon=True).start()
+
+    def execute(self, rid, key, role, prompt, stop):
+        result, error = "", ""
+        try:
+            result = self.invoke(role, prompt, stop).strip()
+            if not result:
+                raise ValueError("模型返回空内容，请检查接入配置。")
+            if len(result) > 60000:
+                raise ValueError("单步输出超过 60000 字，请缩小任务范围。")
+        except Exception as exc:
+            error = str(exc)[:500] or "调用失败"
+        with self.lock:
+            if stop.is_set():
+                return
+            run = self.get(rid)
+            step = run["steps"][key]
+            step.update(output="" if error else result, error=error,
+                        status="failed" if error else "done", ended=time.time())
+            if error and run.get("routing"):
+                routing = run["routing"]
+                routing["excluded"].append(role["provider"])
+                step.setdefault("previous", []).append(dict(provider=role["provider"], error=error, time=time.time()))
+                step["status"] = "pending"
+                if allocate(routing, run["steps"]) is None:
+                    step["status"] = "failed"
+                else:
+                    step.update(error="", ended=None)
+            self.advance(run)
+
+    def submit(self, rid, key, output):
+        with self.lock:
+            run = self.get(rid)
+            step = run["steps"][key]
+            if step["status"] != "waiting":
+                raise ValueError("该步骤当前不接受回复")
+            step.update(status="done", output=output, ended=time.time())
+            self.advance(run)
+            return run
+
+    def reroute(self, rid, key, provider):
+        with self.lock:
+            run = self.get(rid)
+            if run.get("routing"):
+                raise ValueError("自动任务受调用上限保护，不支持手动改派。")
+            step = run["steps"][key]
+            if step["status"] not in ("waiting", "failed"):
+                raise ValueError("只能改派失败或等待接力的步骤")
+            step.setdefault("previous", []).append({
+                "provider": step.get("provider", run["roles"][step["role"]]["provider"]),
+                "error": step["error"], "time": time.time()})
+            step.update(status="pending", provider=provider, error="", ended=None)
+            self.advance(run)
+            return run
+
+    def _stop(self, run, message):
+        run["status"] = "stopped"
+        for step in run["steps"].values():
+            if step["status"] in ("running", "waiting"):
+                step.update(status="stopped", error=message, ended=time.time())
+
+    def cancel(self, rid):
+        with self.lock:
+            run = self.get(rid)
+            if run["status"] not in ("running", "waiting"):
+                raise ValueError("任务已结束")
+            stop = self.stops.pop(rid, None)
+            if stop:
+                stop.set()
+            self._stop(run, "已停止")
+            self.save(run)
+            return run
+
+    def resume(self, rid):
+        with self.lock:
+            run = self.get(rid)
+            if run["status"] not in ("stopped", "failed"):
+                raise ValueError("只能继续已停止或失败的任务")
+            for step in run["steps"].values():
+                if step["status"] in ("failed", "stopped"):
+                    step.update(status="pending", error="", ended=None)
+            if run.get("routing"):
+                run["routing"]["excluded"] = []
+                if allocate(run["routing"], run["steps"]) is None:
+                    raise ValueError("已达到本次任务的调用上限，请复用目标并重新确认预算。")
+            self.advance(run)
+            return run
+
+    def delete(self, rid):
+        with self.lock:
+            if self.get(rid)["status"] in ("running", "waiting"):
+                raise ValueError("请先停止任务")
+            with closing(sqlite3.connect(self.path)) as db, db:
+                db.execute("DELETE FROM runs WHERE id=?", (rid,))
