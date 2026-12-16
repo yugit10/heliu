@@ -12,6 +12,7 @@
 <script src="/render/katex.min.js" defer></script>
 <script src="/render/auto-render.min.js" defer></script>
 <script src="/render/highlight.min.js" defer></script>
+<script src="/static/results.js" defer></script>
 <script src="/static/memory.js" defer></script>
 <script src="/static/studio.js" defer></script>
 <script src="/static/projects.js" defer></script>
@@ -56,6 +57,7 @@
       <h1>今天，想让团队完成什么？</h1>
       <div class="composer">
         <textarea id="goal" rows="3" maxlength="12000" aria-label="任务目标" placeholder="描述你的目标、背景和交付要求，团队将自动分工、交叉审阅并汇总结果…"></textarea>
+        <details class="acceptBox"><summary>验收条件 · 可选</summary><textarea rows="2" id="accept" maxlength="800" placeholder="例如总时长必须为 90 分钟，每组都要有可验证的成果"></textarea></details>
         <div id="citations" hidden></div>
         <div class="actions">
           <button data-act="team" id="faces"></button>

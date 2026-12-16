@@ -10,7 +10,7 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 [assembly: System.Reflection.AssemblyProduct("合流")]
 [assembly: System.Reflection.AssemblyTitle("合流 · 多智能体协作台")]
-[assembly: System.Reflection.AssemblyVersion("0.9.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
 
 sealed class Desktop : Form {
     readonly string root = AppDomain.CurrentDomain.BaseDirectory;
@@ -51,6 +51,11 @@ sealed class Desktop : Form {
         view.Dock=DockStyle.Fill;
         Controls.Add(splash);
         Controls.Add(view);
+        Resize+=(sender,args)=>{
+            if(exiting || view.IsDisposed)return;
+            view.Visible=WindowState!=FormWindowState.Minimized;
+            if(view.Visible)view.Invalidate(true);
+        };
         Shown+=Launch;
     }
     async void Launch(object sender,EventArgs args) {

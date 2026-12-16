@@ -20,6 +20,7 @@ function switchSpace(id,initial=false){
   noteClips.clear();picked.clear();omitted.clear();preview=null;useMemory=true
   if(!initial){
     const draft=drafts.get(menu.value)
+    $('#accept').value=draft?.accept||''
     $('#goal').value=draft?.goal||'';$('#search').value='';$('#important').checked=!!draft?.important
     $('#size').value=draft?.economy?'save':draft?.size||'auto'
     omitted=new Set(draft?.omit||[])

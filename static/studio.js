@@ -63,7 +63,8 @@ function inspector(){
     if(r){
       const records=Object.values(steps).flatMap(s=>[s,...(s.extras||[])])
       const fees=records.filter(s=>s.microCny!=null).reduce((v,s)=>v+s.microCny,0)/1e6
-      budget.append(el('small','','基础计划 '+(r.baseCalls||Object.keys(steps).length)+' 步 · 完成计费估算 '+yuan(fees)))
+      const hasCost=records.some(s=>s.microCny!=null)
+      budget.append(el('small','','基础计划 '+(r.baseCalls||Object.keys(steps).length)+' 步'+(hasCost?' · DS 估算 '+yuan(fees):' · 暂无费用记录')))
     }
   }
   const daily=p?.dayCny??config.settings.dayCny

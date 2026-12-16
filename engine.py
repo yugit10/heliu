@@ -87,6 +87,7 @@ class Engine:
             if step.get("provider"):
                 role = dict(role, provider=step["provider"])
             step["started"] = time.time()
+            step["steeringCount"]=len(run.get("steering",[]))
             if role["provider"] == "manual":
                 step["status"] = "waiting"
             else:
@@ -134,6 +135,9 @@ class Engine:
             result = self.invoke(role, prompt, stop).strip()
             if not result:
                 raise ValueError("模型返回空内容，请检查接入配置。")
+            if limits and "splice" in limits:
+                before,after=limits["splice"]
+                result=before+result+after
             if len(result) > 60000:
                 raise ValueError("单步输出超过 60000 字，请缩小任务范围。")
         except Exception as exc:
@@ -216,6 +220,19 @@ class Engine:
                 attempt.update(status="stopped",ended=now)
             if step["status"] in ("running", "waiting"):
                 step.update(status="stopped", error=message, ended=time.time())
+
+    def steer(self,rid,note):
+        with self.lock:
+            run=self.get(rid)
+            if not run.get("routing") or run["status"] not in ("running","stopped","failed") or run.get("side"):
+                raise ValueError("只可调整尚未完成的自动任务")
+            if not any(s["status"] in ("pending","stopped","failed") for s in run["steps"].values()):
+                raise ValueError("没有尚未发出的步骤，不会追加新调用")
+            if len(run.setdefault("steering",[]))>=4:
+                raise ValueError("每个任务最多补充 4 条要求")
+            run["steering"].append(note)
+            self.save(run)
+            return run
 
     def cancel(self, rid):
         with self.lock:

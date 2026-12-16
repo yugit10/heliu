@@ -81,7 +81,7 @@ function memoryForm(m=null,r=null){
   modal(m?'编辑记忆':'新建记忆')
   const form=el('div','row'),text=el('textarea','reply'),topic=el('input'),date=el('input')
   text.id='memoryText';text.rows=6;text.maxLength=1600;text.placeholder='写下值得长期保留的事实、偏好或经验'
-  text.value=m?.text||r?.steps.final.output.slice(0,1600)||''
+  text.value=m?.text||(r?chosen(r.steps.final).slice(0,1600):'')||''
   const kind=dropdown(kinds,m?.kind||(r?'决策':'项目知识'),'类型')
   const status=dropdown(states,m?.status||'用户确认','状态')
   topic.placeholder='主题，例如「数据库选型」';topic.value=m?.topic||'';topic.maxLength=64
@@ -144,7 +144,7 @@ async function vaultPanel(run=null){
   if(run){
     const title=el('input'),body=el('textarea','reply')
     title.value=run.goal.slice(0,80).replace(/\s+/g,' ');title.maxLength=100
-    body.rows=12;body.value=run.steps.final.output
+    body.rows=12;body.value=chosen(run.steps.final)
     panel.append(title,body,localButton('保存为新笔记',async()=>{
       if(!confirm('确认在 '+root+' 的 inbox 目录新建一份 Markdown 草稿？不会覆盖原笔记。'))return
       const {file}=await post({action:'write',confirm:root,title:title.value,text:body.value})

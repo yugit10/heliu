@@ -151,3 +151,55 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(len(self.calls),8)
         self.assertTrue(run["notice"])
         self.assertEqual(run["steps"]["final"]["status"],"done")
+
+    def test_partial_change_adopt_and_export(self):
+        self.start()
+        self.reply=lambda _:"新"
+        res=self.c.post(self.path+"continue",json=dict(confirmed=True,used=1,provider="codex",note="改写",
+                                                      selection=[-1,0,1],kind="revision"))
+        self.assertEqual(res.status_code,201)
+        r=self.wait()
+        self.assertEqual(r["steps"]["final"]["extras"][0]["output"],"新案")
+        for index in (0,-1):
+            run=self.c.post(self.path+"adopt",json=dict(index=index)).json
+            self.assertEqual(run["steps"]["final"]["adopted"],index)
+            self.assertEqual(run["steps"]["final"]["output"],"答案")
+        import io,zipfile,xml.etree.ElementTree as ET
+        doc=self.c.get("/api/word/"+self.rid+"/final/1").data
+        with zipfile.ZipFile(io.BytesIO(doc)) as f:
+            xml=ET.fromstring(f.read("word/document.xml"))
+            self.assertIn("新案","".join(xml.itertext()))
+        self.assertEqual(len(self.calls),2)
+
+    def test_learning_respects_scope_and_caps(self):
+        body=dict(roles=TEAM,size="quick",goal="测试")
+        for _ in range(5):
+            self.assertFalse(self.c.post("/api/preview",json=body).json["routing"]["history"])
+            self.start()
+            self.c.post(self.path+"rate",json={"stars":1})
+        plan=self.c.post("/api/preview",json=body).json["routing"]
+        self.assertLess(plan["history"]["final"]["deepseek"]["score"],0)
+        space=self.c.post("/api/projects",json={"name":"新项目"}).json
+        self.assertFalse(self.c.post("/api/preview",json=dict(body,project=space["id"])).json["routing"]["history"])
+        economy=self.c.post("/api/preview",json=dict(body,economy=True)).json
+        self.assertNotIn("deepseek",economy["routing"]["allowed"])
+        self.assertEqual(economy["routing"]["total"],1)
+
+    def test_steering_only_affects_not_yet_dispatched_steps(self):
+        import threading
+        gate=threading.Event()
+        def answer(msg):
+            gate.wait(3)
+            return "ok"
+        self.reply=answer
+        r=self.c.post("/api/runs",json=dict(goal="示例",size="draft",roles=TEAM,accept="标准甲")).json
+        self.rid=r["id"]
+        try:
+            self.assertEqual(self.c.post("/api/runs/"+self.rid+"/steer",json={"note":"要求乙"}).status_code,200)
+        finally:
+            gate.set()
+        self.wait()
+        self.assertEqual(len(self.calls),2)
+        self.assertIn("标准甲",self.calls[0][1])
+        self.assertNotIn("要求乙",self.calls[0][1])
+        self.assertIn("要求乙",self.calls[1][1])

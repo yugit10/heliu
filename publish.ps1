@@ -10,13 +10,13 @@ $origin = Invoke-CheckedGit remote get-url origin
 if ($origin -notmatch '^(https://github\.com/|git@github\.com:)yugit10/heliu(\.git)?$') { throw 'Unexpected repository' }
 if ((Invoke-CheckedGit branch --show-current) -ne 'main') {throw 'Release from main'}
 $visibility=gh repo view yugit10/heliu --json visibility --jq '.visibility'
-if ($visibility -ne 'PRIVATE') {throw 'Private repository not verified'}
+if ($visibility -ne 'PUBLIC') {throw 'Public repository not verified'}
 foreach ($file in 'Desktop.cs','quotas.py','static/app.js','CHANGELOG.md') {
     if (!(Select-String -SimpleMatch -LiteralPath $file -Pattern $Version -Quiet)){throw "Check version in $file"}
 }
 $paths=@(Invoke-CheckedGit diff --cached --name-only --diff-filter=ACMR)
 foreach ($path in $paths) {
-    if ($path -notmatch '^(\.gitignore|[\w.-]+\.(md|py|ps1|cs)|requirements\.txt|static/[\w.-]+\.(html|css|js|svg)|tests/(?:test_[\w]+|window_smoke)\.py)$') {
+    if ($path -notmatch '^(\.gitignore|[\w.-]+\.(md|py|ps1|cs)|requirements\.txt|docs/workspace\.png|static/[\w.-]+\.(html|css|js|svg)|tests/(?:test_[\w]+|window_smoke)\.py)$') {
         throw "Review unexpected release file $path"
     }
 }

@@ -127,11 +127,12 @@ async function stats(days='30'){
   range.value=days
   range.onchange=()=>stats(range.value).catch(err=>notify(err.message))
   panel.append(range)
-  const {models,daily}=await api('report?days='+days+'&project='+(space?.id||''))
+  const {models,daily,trend}=await api('report?days='+days+'&project='+(space?.id||''))
   if(!range.isConnected)return
   const totals=Object.values(daily).reduce((sum,x)=>[sum[0]+x.estimate,sum[1]+x.held],[0,0])
   const price=n=>'¥'+(n/1e6).toFixed(4)
   panel.append(el('div','thread-note','DeepSeek 估算 '+price(totals[0])+'　未结算预留 '+price(totals[1])))
+  trends(trend,daily)
   const table=el('table','stats'),head=el('tr')
   for(const title of ['模型','尝试','成功 / 失败','成功率','评分'])head.append(el('th','',title))
   table.append(head)

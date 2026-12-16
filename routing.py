@@ -33,7 +33,7 @@ def policy(data):
     rounds=data.get("rounds",1)
     if type(rounds) is not int or not 0<=rounds<=2:
         raise ValueError("讨论轮数仅支持 0 到 2 轮")
-    result = dict(mode=mode, limits=normalized, total=total,rounds=rounds)
+    result = dict(adapt=data.get("adapt",True) is True,mode=mode, limits=normalized, total=total,rounds=rounds)
     for name,default,maximum in (("taskCny",0.5,10000),("dayCny",3,100000),("low",20,100),("reserve",5,100)):
         value=data.get(name,default)
         if type(value) not in (int,float) or not 0 <= value <= maximum:
@@ -115,6 +115,7 @@ def allocate(p, steps):
             continue
         plan = {**fixed, **dict(zip(keys,choice))}
         score = sum((12 if k in ("plan","final") else 8) for k in keys if plan[k] == p["preferred"].get(k))
+        score += sum(p.get("history",{}).get(k.split("_",1)[0],{}).get(v,{}).get("score",0) for k,v in zip(keys,choice))
         score += 14 * len(set(plan.values()) - {None, "claude"})
         for a,b,weight in (("work_a","work_b",20),("review_a","work_b",50),("review_b","work_a",50),("review_a","review_b",6)):
             if a in plan and b in plan and plan[a]!=plan[b]:

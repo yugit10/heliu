@@ -11,6 +11,8 @@ import projects
 import workbench
 import memory
 import vault
+import artifacts
+from learning import learn
 from quotas import Quotas
 from engine import Engine
 from example import example
@@ -63,6 +65,7 @@ def create_app(db_path=None, invoke=providers.invoke):
     engine = Engine(db_path, invoke)
     quotas = Quotas()
     spaces = projects.register(app,db_path,payload,validate_roles)
+    artifacts.register(app,engine,payload)
     notes=vault.register(app,engine,spaces,payload)
     mem=memory.register(app,engine,spaces,payload)
     engine.on_call = quotas.invalidate
@@ -194,6 +197,8 @@ def create_app(db_path=None, invoke=providers.invoke):
         goal = field(obj.get("goal"), 12000)
         roles = validate_roles(obj.get("roles"))
         snapshot=spaces.snapshot(obj)
+        if obj.get("accept"):
+            snapshot["criteria"]=field(obj["accept"],800)
         notes.attach(obj,snapshot)
         mem.attach(obj,snapshot,goal)
         if len(snapshot.get("context",""))+len(goal)>19000:
@@ -207,6 +212,7 @@ def create_app(db_path=None, invoke=providers.invoke):
             p.update(total=1,rounds=0)
             if any(k in p["allowed"] for k in ("codex","agy")):
                 p["allowed"].pop("deepseek",None)
+        learn(engine.path,obj.get("project") or "",p)
         steps = new_steps(p["shape"])
         plan = routing.allocate(p, steps)
         if not plan:
@@ -223,6 +229,8 @@ def create_app(db_path=None, invoke=providers.invoke):
 
     @app.post("/api/runs/<rid>/<action>")
     def change(rid, action):
+        if action=="steer":
+            return jsonify(engine.steer(rid,field(payload().get("note"),600)))
         if action == "stop":
             return jsonify(engine.cancel(rid))
         if action == "resume":

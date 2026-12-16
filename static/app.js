@@ -68,7 +68,7 @@ function defaults(){
 }
 function provider(id){return config.providers[id]?.name||({manual:'历史接力',dsh:'DSH',example:'离线示例'}[id]||'待分配')}
 function requestBody(){
-  return {notes:[...noteClips.keys()],omit:[...omitted],project:space?.id,files:[...picked],remember:useMemory,goal:$('#goal').value.trim(),size:$('#size').value==='save'?'quick':$('#size').value,economy:$('#size').value==='save',roles,settings:config.settings,important:$('#important').checked}
+  return {accept:$('#accept').value.trim(),notes:[...noteClips.keys()],omit:[...omitted],project:space?.id,files:[...picked],remember:useMemory,goal:$('#goal').value.trim(),size:$('#size').value==='save'?'quick':$('#size').value,economy:$('#size').value==='save',roles,settings:config.settings,important:$('#important').checked}
 }
 async function syncPlan(){
   const n=++previewId, obj=requestBody()
@@ -120,7 +120,7 @@ function showBoard(){
   const route=current?.routing
   let tip=current?'点击步骤查看输入和成果':preview?.error||'正在计算分工'
   if(!current&&preview?.routing){
-    tip=preview.routing.group+'任务 · 最多 '+preview.routing.total+' 次调用（含替补）'
+    tip=preview.routing.total===1?'省额度 · 只调用一次':preview.routing.group+'任务 · 最多 '+preview.routing.total+' 次调用（含替补）'
     if(!config.providers.deepseek.ready)tip+=' · 配置 DeepSeek 后启用三家协作'
     if(preview.routing.warnings?.length)tip+=' · '+preview.routing.warnings.join(' · ')
     if($('#important').checked&&preview.plan.review_a!=='claude')tip+=' · Claude 未启用，沿用常规互审'
@@ -148,6 +148,7 @@ function render(){
   }
   const events=r.routing?activity(r):null
   $('#overview').replaceChildren(head,el('p','goal',r.goal))
+  taskExtras(r,head)
   if(events)$('#overview').append(events)
   if(r.references?.length)$('#overview').append(localButton('查看已引用的 '+r.references.length+' 条记忆',()=>showReferences(r.references,true)))
   if(r.memoryWarning)$('#overview').append(el('p','error',r.memoryWarning))
@@ -173,12 +174,14 @@ function render(){
     const bar=el('div','section-head')
     bar.append(el('h2','','最终成果'),el('div','spacer'),button('复制','copy','copy'),button('导出记录','export','download','outline'))
     if(!demo)bar.append(button('记为决策','pin','book','quiet'),button('写入笔记','writeNote','file'))
-    if(r.acceptance)bar.append(el('span','badge '+(r.acceptance==='已验收'?'done':'waiting'),'主编 · '+r.acceptance))
+    if((r.steps.final.adopted??-1)>=0)bar.append(el('span','badge waiting','已采用重跑版本'))
+    else if(r.acceptance)bar.append(el('span','badge '+(r.acceptance==='已验收'?'done':'waiting'),'主编 · '+r.acceptance))
     if(r.routing){
       const more=button('追问与版本','step','redo','outline')
       more.dataset.key='final';bar.append(more)
     }
-    result.append(bar,markdown(r.steps.final.output))
+    if(!demo)bar.append(localButton('成果工作区',()=>libraryView(),'primary'))
+    result.append(bar,markdown(chosen(r.steps.final)))
   }else if(r.status==='stopped'){
     result.append(el('p','','任务已停止。继续时将保留已完成的成果。'))
   }else for(const [key,s] of pending){
@@ -227,7 +230,7 @@ function settingsPage(id){
     if(key===id)link.setAttribute('aria-current','page')
     nav.append(link)
   }
-  nav.append(el('small','','合流　v0.9.0'))
+  nav.append(el('small','','合流　v1.0.0'))
   panel.append(el('h2','subtitle',pages[id][0]))
 }
 function privacy(){
@@ -341,7 +344,10 @@ function limits(){
     自定义:'按「团队成员」中的角色偏好分配。受额度和交叉审查独立性约束，最终分工以预览为准。'
   }[mode.value]
   mode.onchange()
-  panel.append(bar,tip,el('b','','每个任务的调用上限'))
+  const adapt=el('input'),learn=el('label','remember')
+  adapt.id='adaptive';adapt.type='checkbox';adapt.checked=config.settings.adapt!==false
+  learn.append(adapt,el('span','','自动模式参考本工作区历史表现'))
+  panel.append(bar,tip,learn,el('b','','每个任务的调用上限'))
   for(const [k,p] of Object.entries(config.providers)){
     const row=el('label','summary-row'),cap=el('input','cap')
     cap.type='number';cap.min=0;cap.max=k==='claude'?1:8;cap.value=config.settings.limits[k];cap.id='cap-'+k
@@ -400,7 +406,7 @@ async function copyText(value){
 function download(){
   const text=['# 任务目标',current.goal,...Object.values(current.steps).flatMap(s=>{
     const r=current.roles[s.role]
-    return ['## '+s.title+' · '+r.name+' · '+provider(s.provider||r.provider),s.output]
+    return ['## '+s.title+' · '+r.name+' · '+provider(s.provider||r.provider),chosen(s)]
   })].join('\n\n')
   const a=el('a')
   a.href=URL.createObjectURL(new Blob([text],{type:'text/markdown;charset=utf-8'}))
@@ -425,7 +431,7 @@ async function confirmStart(trial=false){
   const obj=requestBody()
   if(trial){
     if(!config.providers.deepseek.ready)return notify('请先保存 DeepSeek 官方密钥')
-    obj.files=[];obj.notes=[];obj.remember=false;obj.roles=defaults();obj.size='full';obj.economy=false;obj.important=false
+    obj.accept='';obj.files=[];obj.notes=[];obj.remember=false;obj.roles=defaults();obj.size='full';obj.economy=false;obj.important=false
     obj.goal='三家自动联调 · 24 人分为 4 组，线下读书会只有 30 分钟，无网且不能花钱。原方案是 5 分钟签到、12 分钟在线视频、每组展示 4 分钟、3 分钟总结。算清超时量，给出离线且每组都能展示的 30 分钟安排和验收条件。只使用文字，每步不超过 180 字。'
     obj.settings={...config.settings,rounds:0,mode:'通用',limits:{codex:2,agy:2,deepseek:2,claude:0},total:6}
   }
@@ -448,6 +454,8 @@ async function confirmStart(trial=false){
     row.append(el('b','',provider(key)),el('span','',steps.map(k=>planned[k].title).join('、')||'仅作替补'),el('small','',steps.length+' / '+cap+' 次'))
     panel.append(row)
   }
+  learningExplanation(routing)
+  if(obj.accept)panel.append(el('p','hint','验收条件　'+obj.accept))
   if(routing.total===1)panel.append(el('p','thread-note','省额度模式 · 仅一次调用，不自动替补。'))
   if(routing.shape==='full'){
     const spare=Math.max(0,Math.min(routing.total,Object.values(routing.allowed).reduce((n,v)=>n+v,0))-6)
@@ -490,7 +498,7 @@ async function act(b){
       const limits={}
       for(const k of Object.keys(config.providers))limits[k]=Number($('#cap-'+k).value)
       const moneySettings=Object.fromEntries(Object.keys(finance).map(k=>[k,Number($('#money-'+k).value)]))
-      config.settings=await api('settings',{project:space?.id,...moneySettings,rounds:Number($('#rounds').value),mode:$('#mode').value,total:Number($('#total').value),limits})
+      config.settings=await api('settings',{project:space?.id,...moneySettings,adapt:$('#adaptive').checked,rounds:Number($('#rounds').value),mode:$('#mode').value,total:Number($('#total').value),limits})
       if(space)space.settings=config.settings;else globalSettings=config.settings
       dialog.close();await syncPlan();notify('分工策略已保存');break
     }
@@ -529,12 +537,12 @@ async function act(b){
     case 'start':await confirmStart();break
     case 'confirm':{
       const created=await api('runs',confirmed)
-      if(!confirmed.trial)$('#goal').value=''
+      if(!confirmed.trial){$('#goal').value='';$('#accept').value='';noteClips.clear();picked.clear();omitted.clear();useMemory=true}
       navigate(created);await refresh();break
     }
     case 'stop':case 'resume':await update(action);break
     case 'delete':if(confirm('删除此任务及所有步骤记录？'))await update('delete');break
-    case 'copy':await copyText(current.steps.final.output);break
+    case 'copy':await copyText(chosen(current.steps.final));break
     case 'copyStep':await copyText(current.steps[selected].output);break
     case 'export':download();break
     case 'submit':await update('submit',{key:selected,output:$('.reply').value});break
