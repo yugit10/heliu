@@ -145,12 +145,27 @@ function render(){
     if(!demo){const del=button('','delete','trash','icon');del.title='删除任务';head.append(del)}
   }
   $('#overview').replaceChildren(head,el('p','goal',r.goal))
+  if(r.discussion?.length||r.notice){
+    const info=el('div','thread-note')
+    for(const [i,d] of (r.discussion||[]).entries()){
+      const line=el('div','row')
+      line.append(el('b','','讨论 '+(i+1)))
+      for(const k of [...d.issues,...d.added]){
+        const b=button(r.steps[k].title+' · '+(r.steps[k].verdict||statusText[r.steps[k].status]),'step',null,'outline')
+        b.dataset.key=k;line.append(b)
+      }
+      info.append(line)
+    }
+    if(r.notice)info.append(el('span','',r.notice))
+    $('#overview').append(info)
+  }
   const result=$('#result')
   result.replaceChildren()
   const pending=Object.entries(r.steps).filter(([,s])=>['waiting','failed','running'].includes(s.status))
   if(r.status==='done'){
     const bar=el('div','section-head')
     bar.append(el('h2','','最终成果'),el('div','spacer'),button('复制','copy','copy'),button('导出记录','export','download','outline'))
+    if(r.acceptance)bar.append(el('span','badge '+(r.acceptance==='已验收'?'done':'waiting'),'主编 · '+r.acceptance))
     result.append(bar,markdown(r.steps.final.output))
   }else if(r.status==='stopped'){
     result.append(el('p','','任务已停止。继续时将保留已完成的成果。'))
@@ -200,7 +215,7 @@ function settingsPage(id){
     if(key===id)link.setAttribute('aria-current','page')
     nav.append(link)
   }
-  nav.append(el('small','','合流　v0.3.0'))
+  nav.append(el('small','','合流　v0.4.0'))
   panel.append(el('h2','subtitle',pages[id][0]))
 }
 function privacy(){
@@ -296,10 +311,14 @@ function limits(){
   const mode=el('select'),total=el('select')
   mode.id='mode';total.id='total'
   for(const name of ['自动','通用','开发','写作','自定义'])mode.append(new Option(name+'分工',name))
-  for(const n of [8,7,6])total.append(new Option('总计最多 '+n+' 次',String(n)))
+  for(const n of [12,11,10,9,8,7,6])total.append(new Option('总计最多 '+n+' 次',String(n)))
   mode.value=config.settings.mode;total.value=config.settings.total
   const bar=el('div','row')
-  bar.append(mode,total)
+  const rounds=el('select')
+  rounds.id='rounds'
+  for(const n of [0,1,2])rounds.append(new Option(n?'讨论至多 '+n+' 轮':'关闭讨论',String(n)))
+  rounds.value=config.settings.rounds
+  bar.append(mode,total,rounds)
   const tip=el('p','hint')
   mode.onchange=()=>tip.textContent={
     自动:'根据目标关键词选择通用、开发或写作策略，优先由不同模型交叉核查。',
@@ -330,6 +349,7 @@ async function stepDetail(key){
   const row=el('div','row')
   row.append(avatar(s.role),el('b','',provider(s.provider||member.provider)),badge(s.status))
   panel.append(row,el('p','hint',member.brief))
+  if(s.verdict)panel.append(el('p','hint','审阅意见 · '+s.verdict))
   if(s.error)panel.append(el('p','error',s.error))
   for(const old of s.previous||[])panel.append(el('p','hint','曾指派给 '+provider(old.provider)+'　'+old.error))
   if(!r.routing&&(s.status==='waiting'||s.status==='failed')){
@@ -393,7 +413,7 @@ async function confirmStart(trial=false){
     if(!config.providers.deepseek.ready)return notify('请先保存 DeepSeek 官方密钥')
     obj.size='full';obj.important=false
     obj.goal='三家自动联调 · 24 人分为 4 组，线下读书会只有 30 分钟，无网且不能花钱。原方案是 5 分钟签到、12 分钟在线视频、每组展示 4 分钟、3 分钟总结。算清超时量，给出离线且每组都能展示的 30 分钟安排和验收条件。只使用文字，每步不超过 180 字。'
-    obj.settings={...config.settings,mode:'通用',limits:{codex:2,agy:2,deepseek:2,claude:0},total:6}
+    obj.settings={...config.settings,rounds:0,mode:'通用',limits:{codex:2,agy:2,deepseek:2,claude:0},total:6}
   }
   if(!obj.goal){$('#goal').focus();notify('先写下你想完成的任务');return}
   const {plan,routing,steps:planned}=await api('preview',obj)
@@ -406,8 +426,9 @@ async function confirmStart(trial=false){
     row.append(el('b','',provider(key)),el('span','',steps.map(k=>planned[k].title).join('、')||'仅作替补'),el('small','',steps.length+' / '+cap+' 次'))
     panel.append(row)
   }
+  if(routing.shape==='full'&&routing.rounds)panel.append(el('p','hint','如有疑问或冲突，最多追加 '+routing.rounds+' 轮讨论，受下方总次数限制。'))
   if(!config.providers.deepseek.ready)panel.append(el('p','hint','未配置 DeepSeek 密钥，本次不使用 DeepSeek。'))
-  panel.append(el('p','hint','本次最多 '+routing.total+' 次，含自动替补。目标和上游资料会传给上述服务。'+(routing.allowed.deepseek?'DeepSeek API 按实际用量计费。':'')),button('确认开始','confirm','arrow','primary'))
+  panel.append(el('p','hint','本次最多 '+routing.total+' 次，含讨论与自动替补。目标和上游资料会传给上述服务。'+(routing.allowed.deepseek?'DeepSeek API 按实际用量计费。':'')),button('确认开始','confirm','arrow','primary'))
 }
 async function act(b){
   const action=b.dataset.act
@@ -434,7 +455,7 @@ async function act(b){
       const limits={}
       for(const k of Object.keys(config.providers))limits[k]=Number($('#cap-'+k).value)
       const moneySettings=Object.fromEntries(Object.keys(finance).map(k=>[k,Number($('#money-'+k).value)]))
-      config.settings=await api('settings',{...moneySettings,mode:$('#mode').value,total:Number($('#total').value),limits})
+      config.settings=await api('settings',{...moneySettings,rounds:Number($('#rounds').value),mode:$('#mode').value,total:Number($('#total').value),limits})
       dialog.close();await syncPlan();notify('分工策略已保存');break
     }
     case 'google':{

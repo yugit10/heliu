@@ -38,9 +38,22 @@ def definitions(shape):
 
 def build_prompt(run, key):
     step = run["steps"][key]
-    action = next(item[4] for item in definitions(run.get("routing",{}).get("shape")) if item[0] == key)
+    route=run.get("routing",{})
+    action = step.get("action") or next(item[4] for item in definitions(route.get("shape")) if item[0] == key)
+    if key.startswith("review_") and route.get("rounds"):
+        action+=" 首行必须单独标明【通过】、【追问】、【修订】或【异议】之一。通过时不追加讨论。追问给出明确问题，异议说明可验证的矛盾。"
+    if key=="final" and route.get("shape")=="full":
+        action+=" 逐项核对原始目标和各轮意见，优先参考修订稿。末行单独标记【已验收】或【待核实】并列出未满足项。"+run.get("notice","")
     team = "\n".join(f'{code} · {person["name"]}：{person["brief"]}' for code, person in run["roles"].items())
-    inputs = "\n\n".join(f'【{run["steps"][dep]["title"]}】\n{run["steps"][dep]["output"]}' for dep in step["needs"])
+    parts=[]
+    per_input=max(700, (25000-len(run["goal"]))//max(1,len(step["needs"])))
+    for dep in step["needs"]:
+        record=run["steps"][dep]
+        text=record["output"]
+        if len(text)>per_input:
+            text=text[:per_input*2//3]+"\n[篇幅限制，中段省略]\n"+text[-per_input//3:]
+        parts.append(f'【{record["title"]}】\n{text}')
+    inputs="\n\n".join(parts)
     return f"""你是协作团队的 {step['role']}。本轮只做「{step['title']}」。
 {action}
 团队分工

@@ -28,9 +28,12 @@ def policy(data):
         normalized[provider] = cap
     mode = data.get("mode", "自动")
     total = data.get("total", 8)
-    if mode not in ("自动", "自定义", *PREFERENCES) or type(total) is not int or total not in (6,7,8):
+    if mode not in ("自动", "自定义", *PREFERENCES) or type(total) is not int or not 6<=total<=12:
         raise ValueError("请选择分工策略和总上限")
-    result = dict(mode=mode, limits=normalized, total=total)
+    rounds=data.get("rounds",1)
+    if type(rounds) is not int or not 0<=rounds<=2:
+        raise ValueError("讨论轮数仅支持 0 到 2 轮")
+    result = dict(mode=mode, limits=normalized, total=total,rounds=rounds)
     for name,default,maximum in (("taskCny",0.5,10000),("dayCny",3,100000),("low",20,100),("reserve",5,100)):
         value=data.get(name,default)
         if type(value) not in (int,float) or not 0 <= value <= maximum:

@@ -4,6 +4,7 @@ import threading
 import time
 import uuid
 from budget import Ledger
+from discussion import consider, verdict
 from contextlib import closing
 from copy import deepcopy
 
@@ -63,6 +64,7 @@ class Engine:
 
     def advance(self, run):
         rid = run["id"]
+        consider(run)
         steps = run["steps"]
         routing = run.get("routing")
         if routing:
@@ -125,6 +127,13 @@ class Engine:
             step = run["steps"][key]
             step.update(output="" if error else result, error=error, usage=usage, microCny=expense,
                         status="failed" if error else "done", ended=time.time())
+            if not error and run.get("routing",{}).get("shape")=="full":
+                if key.startswith(("review_", "revise")):
+                    step["verdict"]=verdict(result)
+                if key=="final":
+                    run["acceptance"]=verdict(result)
+                    if run.get("notice") or verdict(result)!="已验收":
+                        run["acceptance"]="待核实"
             if error and run.get("routing"):
                 routing = run["routing"]
                 routing["excluded"].append(role["provider"])
