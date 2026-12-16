@@ -41,7 +41,7 @@ class Projects:
                        (p["id"],json.dumps(p,ensure_ascii=False)))
         return p
 
-    def snapshot(self,obj):
+    def snapshot(self,obj,defer=False):
         pid=obj.get("project")
         if not pid:
             if obj.get("files"):
@@ -53,12 +53,13 @@ class Projects:
             raise ValueError("资料与当前项目不匹配")
         selected=[p["files"][x] for x in dict.fromkeys(files)]
         memo=p["memory"] if obj.get("remember") is True else ""
-        parts=([f"项目记忆\n{memo}"] if memo else []) + [f"资料《{f['name']}》\n{f['text']}" for f in selected]
-        context="\n\n".join(parts)
-        if len(context)>16000:
-            raise ValueError("引用的项目资料共超过 16000 字，请减少选中内容或先摘录片段。")
-        return dict(project=pid,projectName=p["name"],context=context,
+        result=dict(project=pid,projectName=p["name"],context=("项目记忆\n"+memo if memo else ""),
+                    sharedFiles=selected,
                     sources=[f["name"] for f in selected],memoryUsed=bool(memo))
+        if not defer:
+            from contextpack import shared
+            shared(result,obj,obj.get("goal",""))
+        return result
 
 
 def register(app,path,payload,validate_roles):

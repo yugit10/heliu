@@ -4,6 +4,9 @@ function historyList(){
   const all=scoped(),list=all.filter(x=>!x.archived)
   $('#inboxCount').textContent=list.filter(r=>r.attention).length
   const history=$('#history')
+  const stamp=JSON.stringify([current?.id,scopeId(),all])
+  if(historyList.last===stamp)return
+  historyList.last=stamp
   history.replaceChildren()
   for(const [title,items] of [['置顶',list.filter(r=>r.pinned)],['运行中',list.filter(r=>!r.pinned&&r.status==='running')],['最近',list.filter(r=>!r.pinned&&r.status!=='running')],['已归档',all.filter(r=>r.archived)]]){
     if(!items.length)continue
@@ -86,4 +89,69 @@ function palette(){
     }
   }
   show()
+}
+let refreshBoard=()=>{}
+function taskBoard(){
+  modal('任务看板')
+  dialog.classList.add('wide')
+  const selected=new Set(),list=el('div'),split=el('div','splitView'),bar=el('div','row')
+  let token=0,last=''
+  panel.append(bar,list,split)
+  const compare=localButton('分屏对照',async()=>{list.hidden=true;split.hidden=false;last='';await refreshBoard()},'primary')
+  const back=localButton('返回列表',()=>{split.hidden=true;list.hidden=false;split.replaceChildren();last='';refreshBoard()})
+  bar.append(button('新建任务','new','plus','outline'),el('div','spacer'),back,compare)
+  split.hidden=true
+  function updateButtons(){
+    compare.hidden=list.hidden;back.hidden=!list.hidden
+    compare.disabled=selected.size!==2
+    compare.textContent='分屏对照 '+selected.size+' / 2'
+  }
+  async function draw(){
+    if(!bar.isConnected||!dialog.open){refreshBoard=()=>{};return}
+    updateButtons()
+    const all=scoped().filter(t=>!t.archived)
+    const stamp=all.map(t=>t.id+t.status).join()
+    if(!list.hidden){
+      if(last===stamp&&list.children.length)return
+      last=stamp;list.replaceChildren()
+      for(const [name,group] of [['进行中',['running']],['待处理',['waiting','failed','stopped']],['已完成',['done']]]){
+        const items=all.filter(x=>group.includes(x.status))
+        if(!items.length)continue
+        list.append(el('h3','',name+' · '+items.length))
+        for(const item of items){
+          const line=el('div','row'),pick=el('input'),open=button('','open',null,'taskline')
+          open.dataset.id=item.id
+          open.append(badge(item.status),el('span','',item.goal),icon('right'))
+          pick.type='checkbox';pick.checked=selected.has(item.id);pick.setAttribute('aria-label','对照 '+item.goal)
+          pick.onchange=()=>{
+            if(pick.checked&&selected.size===2){pick.checked=false;return notify('最多同时对照两个任务')}
+            if(pick.checked)selected.add(item.id);else selected.delete(item.id)
+            updateButtons()
+          }
+          line.append(pick,open);list.append(line)
+        }
+      }
+      if(!all.length)list.append(el('p','hint','这里会显示当前工作区的任务。'))
+      return
+    }
+    const n=++token
+    if(last===stamp&&!all.some(x=>selected.has(x.id)&&x.status==='running'))return
+    const tasks=await Promise.all([...selected].map(id=>api('runs/'+id)))
+    if(n!==token||!dialog.open||!bar.isConnected||split.hidden)return
+    last=stamp
+    for(const [i,r] of tasks.entries()){
+      const sig=Object.values(r.steps).map(s=>s.status).join()+r.status
+      if(split.children[i]?.dataset.sig===sig)continue
+      const box=el('section'),open=localButton('打开任务',()=>navigate(r))
+      box.dataset.sig=sig
+      const top=el('div','row')
+      top.append(badge(r.status),el('div','spacer'),open)
+      box.append(top,el('h3','',r.goal),el('p','hint',r.checkpoint||''))
+      for(const s of Object.values(r.steps))box.append(el('p','hint',s.title+' · '+shortModel(s.provider||r.roles[s.role].provider)+' · '+statusText[s.status]))
+      if(r.steps.final.output)box.append(markdown(chosen(r.steps.final)))
+      if(split.children[i])split.children[i].replaceWith(box);else split.append(box)
+    }
+  }
+  refreshBoard=()=>draw().catch(e=>notify(e.message))
+  refreshBoard()
 }

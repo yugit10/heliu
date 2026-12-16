@@ -3,6 +3,7 @@ import os
 import json
 import urllib.request
 import urllib.error
+from contextpack import overflow
 import shutil
 import subprocess
 import tempfile
@@ -63,10 +64,16 @@ def deepseek(prompt, usage=None):
             if usage is not None:
                 usage.update({k:v for k,v in (packet.get("usage") or {}).items() if type(v) is int and v>=0})
             content = packet["choices"][0]
+            if content.get("finish_reason")=="length":
+                raise OverflowError("本轮输出达到上限，请缩小交付范围。")
             if content.get("finish_reason") != "stop":
                 raise ValueError
             return content["message"]["content"]
+    except OverflowError:
+        raise
     except urllib.error.HTTPError as e:
+        if e.code in (400,413,422) and overflow(e.read(8192).decode("utf8","replace")):
+            raise ValueError("DeepSeek 上下文超限，请缩短输入。") from None
         raise ValueError(f"DeepSeek API 返回 HTTP {e.code}，请检查授权、余额和用量。") from None
     except Exception:
         raise ValueError("DeepSeek API 未返回完整结果，请检查网络和任务长度。") from None
@@ -179,6 +186,20 @@ def invoke(role, prompt, stop):
         SLOTS.release()
 
 
+def read_usage(data):
+    for line in reversed(data.splitlines()):
+        try:
+            event=json.loads(line)
+        except (ValueError,UnicodeError):
+            continue
+        if not isinstance(event,dict) or event.get("type")!="turn.completed":continue
+        usage=event.get("usage")
+        if not isinstance(usage,dict):continue
+        keys={"input_tokens":"prompt_tokens","output_tokens":"completion_tokens","cached_input_tokens":"cached_tokens"}
+        return {name:usage[k] for k,name in keys.items() if type(usage.get(k)) is int and usage[k]>=0}
+    return {}
+
+
 def run_cli(role, prompt, stop, work):
     provider = role["provider"]
     if provider not in ("codex", "claude", "agy"):
@@ -187,7 +208,7 @@ def run_cli(role, prompt, stop, work):
     if not exe:
         raise ValueError(f"找不到 {provider}，请检查安装和 PATH。")
     result = Path(work) / "answer.txt"
-    args = [exe, "exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",
+    args = [exe, "exec", "--json", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",
             "--sandbox", "read-only", "--color", "never", "-o", "answer.txt", "-"]
     if provider in ("agy", "claude"):
         model = catalog()[provider].get("model")
@@ -215,6 +236,8 @@ def run_cli(role, prompt, stop, work):
             return ""
         if proc.returncode != 0 or (provider == "codex" and not result.exists()):
             detail = err.decode("utf-8", errors="replace").lower()
+            if overflow(detail) or (provider=="codex" and overflow(out[-4096:].decode("utf8","ignore"))):
+                raise ValueError(f"{provider} 上下文超限，请缩短输入。")
             if "rate limit" in detail or "usage limit" in detail:
                 raise ValueError(f"{provider} 用量受限，请稍后重试。")
             if any(s in detail for s in ("unauthorized", "sign in", "authentication", "login", "401")):
@@ -222,6 +245,7 @@ def run_cli(role, prompt, stop, work):
             raise ValueError(f"{provider} 未交付结果（退出码 {proc.returncode}），请检查登录、网络及 CLI 版本。")
         if provider != "codex":
             return out.decode("utf-8-sig", errors="replace")
+        if "_usage" in role:role["_usage"].update(read_usage(out))
         return result.read_text(encoding="utf-8-sig")
     finally:
         if proc.poll() is None:

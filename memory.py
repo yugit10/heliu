@@ -148,6 +148,8 @@ class Memory:
         if used:
             snapshot["context"]=(snapshot.get("context","")+"\n已选记忆\n"+"\n".join(
                 f'[{m["kind"]} · {m["status"]}] {m["text"]}' for m in used)).strip()
+        from contextpack import shared
+        shared(snapshot,obj,goal)
         if len(snapshot.get("context",""))>16000:
             raise ValueError("资料和记忆合计超过 16000 字，请减少引用")
         snapshot["digest"]=hashlib.sha256(snapshot.get("context","").encode()).hexdigest()

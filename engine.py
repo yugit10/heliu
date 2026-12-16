@@ -8,7 +8,8 @@ from discussion import consider, verdict
 from contextlib import closing
 from copy import deepcopy
 
-from workflow import build_prompt, new_steps
+from workflow import packed_prompt, new_steps
+from contextpack import describe,overflow
 from routing import allocate
 
 
@@ -67,8 +68,27 @@ class Engine:
             self.advance(run)
             return run
 
-    def advance(self, run):
+    def pause(self,rid):
+        with self.lock:
+            run=self.get(rid)
+            if run["status"]!="running" or run.get("side"):
+                raise ValueError("当前任务不能暂停")
+            run["pauseAfter"]=True
+            self.save(run)
+            return run
+
+    def advance(self, run, finished=False):
         rid = run["id"]
+        if run.get("blocked") or run.get("pauseAfter") or (finished and run.get("staged")):
+            states={s["status"] for s in run["steps"].values()}
+            if "running" in states:
+                self.save(run)
+                return
+            if "pending" in states or "failed" in states:
+                run.update(status="stopped",checkpoint=run.get("blocked") or "已在阶段结束后暂停。可补充要求，再继续下一阶段。")
+                self.stops.pop(rid,None)
+                self.save(run)
+                return
         consider(run)
         steps = run["steps"]
         routing = run.get("routing")
@@ -90,14 +110,16 @@ class Engine:
                 role = dict(role, provider=step["provider"])
             step["started"] = time.time()
             step["steeringCount"]=len(run.get("steering",[]))
+            prompt,info=packed_prompt(run,key)
+            step.update(inputCopy=prompt,inputInfo=info,usage={})
             if role["provider"] == "manual":
                 step["status"] = "waiting"
             else:
                 step["status"] = "running"
                 if routing:
-                    routing["attempts"].append(dict(key=key, provider=role["provider"], time=step["started"]))
+                    routing["attempts"].append(dict(key=key, provider=role["provider"], time=step["started"],inputInfo=info))
                 stop = self.stops.setdefault(rid, threading.Event())
-                jobs.append((rid, key, role, build_prompt(run, key), stop))
+                jobs.append((rid, key, role, prompt, stop))
         states = {s["status"] for s in steps.values()}
         run["status"] = next((s for s in ("running", "waiting", "failed") if s in states), "done")
         if run["status"] != "running":
@@ -116,7 +138,8 @@ class Engine:
         rid, step, started = run["id"], run["steps"][key], time.time()
         items = step.setdefault("extras", [])
         run["routing"]["attempts"].append(dict(key=key,provider=provider,time=started,extra=len(items)))
-        items.append(dict(kind=kind,note=note,status="running",provider=provider,started=started))
+        run["routing"]["attempts"][-1]["inputInfo"]=describe(prompt,provider,parts=limits.get("parts"))
+        items.append(dict(inputCopy=prompt,kind=kind,note=note,status="running",provider=provider,started=started))
         run.update(status="running",side=key)
         self.save(run)
         stop = self.stops[rid] = threading.Event()
@@ -133,7 +156,7 @@ class Engine:
             if role["provider"] == "deepseek":
                 route=limits or self.get(rid).get("routing",{})
                 entry=self.ledger.reserve(rid,route,prompt)
-                role=dict(role,_usage=usage)
+            if role["provider"] in ("deepseek","codex"):role=dict(role,_usage=usage)
             result = self.invoke(role, prompt, stop).strip()
             if not result:
                 raise ValueError("模型返回空内容，请检查接入配置。")
@@ -158,7 +181,7 @@ class Engine:
                         status="failed" if error else "done", ended=time.time())
             if run.get("routing"):
                 attempt = next(a for a in reversed(run["routing"]["attempts"]) if a["key"]==key)
-                attempt.update(status=step["status"],ended=step["ended"])
+                attempt.update(status=step["status"],ended=step["ended"],usage=usage)
             if limits is not None:
                 run.pop("side")
                 run["status"] = "done"
@@ -172,7 +195,9 @@ class Engine:
                     run["acceptance"]=verdict(result)
                     if run.get("notice") or verdict(result)!="已验收":
                         run["acceptance"]="待核实"
-            if error and run.get("routing"):
+            if error and overflow(error):
+                run["blocked"]="上下文或输出超限，已暂停自动替补。保留已完成成果，继续时会精简输入。若输出过长，请先补充更小的交付范围。"
+            elif error and run.get("routing") and not run.get("blocked"):
                 routing = run["routing"]
                 routing["excluded"].append(role["provider"])
                 step.setdefault("previous", []).append(dict(provider=role["provider"], error=error, time=time.time()))
@@ -181,7 +206,7 @@ class Engine:
                     step["status"] = "failed"
                 else:
                     step.update(error="", ended=None)
-            self.advance(run)
+            self.advance(run,finished=True)
 
     def submit(self, rid, key, output):
         with self.lock:
@@ -254,6 +279,9 @@ class Engine:
             if run["status"] not in ("stopped", "failed"):
                 raise ValueError("只能继续已停止或失败的任务")
             run["archived"]=False
+            run.pop("pauseAfter",None)
+            run.pop("checkpoint",None)
+            if run.pop("blocked",None):run["compactInput"]=True
             for step in run["steps"].values():
                 if step["status"] in ("failed", "stopped"):
                     step.update(status="pending", error="", ended=None)

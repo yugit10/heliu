@@ -134,6 +134,7 @@ async function vaultPanel(run=null){
   const {root,paths,linked}=await api('vault?project='+project)
   if(!line.isConnected)return
   path.value=root;path.disabled=!!root
+  path.title=root||'本机 Obsidian 文件夹'
   const post=data=>api('vault',{project,...data})
   line.append(localButton(root?'断开连接':'连接文件夹',async()=>{
     if(!root&&!path.value.trim())return notify('请填写文件夹路径')

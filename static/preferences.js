@@ -19,8 +19,8 @@ function applyUi(){
 function saveUi(){applyUi();return storeLocal('prefs',ui)}
 function flushDraft(){
   clearTimeout(draftTimer)
-  const {goal,accept,important,economy,size,remember}=requestBody()
-  return storeLocal('draft:'+scopeId(),{goal:$('#goal').value,accept:$('#accept').value,important,economy,size,remember})
+  const {important,economy,size,remember,compactInput,extract,staged}=requestBody()
+  return storeLocal('draft:'+scopeId(),{goal:$('#goal').value,accept:$('#accept').value,important,economy,size,remember,compactInput,extract,staged})
 }
 function scheduleDraft(){
   clearTimeout(draftTimer)

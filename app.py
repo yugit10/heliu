@@ -13,6 +13,7 @@ import workbench
 import memory
 import vault
 import workspace
+from workflow import packed_prompt
 import artifacts
 from learning import learn
 from quotas import Quotas, QuotaHistory
@@ -209,9 +210,10 @@ def create_app(db_path=None, invoke=providers.invoke):
         obj = payload()
         goal = field(obj.get("goal"), 12000)
         roles = validate_roles(obj.get("roles"))
-        snapshot=spaces.snapshot(obj)
+        snapshot=spaces.snapshot(obj,defer=True)
         if obj.get("accept"):
             snapshot["criteria"]=field(obj["accept"],800)
+        snapshot.update(compactInput=obj.get("compactInput") is True,staged=obj.get("staged") is True)
         notes.attach(obj,snapshot)
         mem.attach(obj,snapshot,goal)
         if len(snapshot.get("context",""))+len(goal)>19000:
@@ -231,17 +233,51 @@ def create_app(db_path=None, invoke=providers.invoke):
         if not plan:
             raise ValueError("可用渠道的调用上限或余额不足，请配置密钥或调整额度。")
         if request.path == "/api/preview":
-            return jsonify(plan=plan, references=snapshot["references"],digest=snapshot["digest"],routing=p, steps=steps, sources=snapshot.get("sources",[]),memoryUsed=snapshot.get("memoryUsed",False))
+            initial=dict(snapshot,goal=goal,roles=roles,steps=steps,routing=p)
+            for k,s in steps.items():
+                s["provider"]=plan[k]
+                s["inputInfo"]=packed_prompt(initial,k)[1]
+            return jsonify(context=snapshot.get("context",""),fileReport=snapshot.get("fileReport",[]),plan=plan, references=snapshot["references"],digest=snapshot["digest"],routing=p, steps=steps, sources=snapshot.get("sources",[]),memoryUsed=snapshot.get("memoryUsed",False))
         if "plan" in obj and plan != obj["plan"]:
             raise ValueError("模型状态已变化，请重新核对分工。")
         return jsonify(engine.start(goal, roles, p, snapshot)), 201
 
+    @app.get("/api/runs/<rid>/handoff")
+    def handoff(rid):
+        from artifacts import version
+        from contextpack import excerpt
+        run=engine.get(rid)
+        source=run["goal"]
+        parts=["前一任务目标（可能为摘录）\n"+excerpt(source,2500,source[:300])]
+        parts.extend("补充要求\n"+note for note in run.get("steering",[]))
+        done=[s for s in run["steps"].values() if s.get("output")]
+        if run["steps"]["final"].get("output"):done=[run["steps"]["final"]]
+        for s in done:
+            content=version(s,s.get("adopted",-1))
+            parts.append(s["title"]+"（参考摘录）\n"+excerpt(content,4300//len(done),source))
+        parts.append("下一步要求（请填写）")
+        return jsonify(text="\n\n".join(parts))
+
     @app.get("/api/runs/<rid>")
     def get(rid):
-        return jsonify(engine.get(rid))
+        run=engine.get(rid)
+        # Older tasks did not keep their exact prompts. Never write estimates back to history.
+        for a in run.get("routing",{}).get("attempts",[]):
+            if "inputInfo" in a or "extra" in a:continue
+            step=run["steps"].get(a.get("key"))
+            if not step or step.get("started")!=a.get("time"):continue
+            try:
+                a["inputInfo"]=packed_prompt(run,a["key"])[1]
+                a["historic"]=True
+                a["usage"]=step.get("usage",{})
+            except (KeyError,TypeError,StopIteration):
+                continue
+        return jsonify(run)
 
     @app.post("/api/runs/<rid>/<action>")
     def change(rid, action):
+        if action=="pause":
+            return jsonify(engine.pause(rid))
         if action=="steer":
             return jsonify(engine.steer(rid,field(payload().get("note"),600)))
         if action == "stop":
@@ -267,7 +303,7 @@ def create_app(db_path=None, invoke=providers.invoke):
         run = engine.get(rid)
         if run["steps"][key]["status"] == "pending":
             raise ValueError("上游工作尚未完成")
-        return jsonify(prompt=build_prompt(run, key))
+        return jsonify(prompt=run["steps"][key].get("inputCopy") or build_prompt(run, key))
 
     return app
 

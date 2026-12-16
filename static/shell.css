@@ -31,7 +31,7 @@
 .taskEntry:hover .more,.taskEntry .more:focus{opacity:1}
 .taskline.selected{outline:1px solid #3ba889;outline-offset:-2px}
 @media(min-width:851px){#sidebar{width:var(--rail,235px)}body:not(.compact):not(.reading) main{margin-left:var(--rail,235px)}
-.grip{position:absolute;inset:0 -4px 0 auto;width:8px;cursor:ew-resize;touch-action:none}.grip:hover{background:#827ae433}}
+.grip{position:absolute;inset:0 0 0 auto;width:8px;cursor:ew-resize;touch-action:none}.grip:hover{background:#827ae433}}
 .reading :is(#sidebar,header,#overview,#workflow,#inspector,#result .section-head>:not(#readMode)){display:none}
 .reading main{margin:0}.reading .content{max-width:850px;margin:auto}
 .reading #result .section-head{justify-content:flex-end;position:sticky;top:0;z-index:3}
@@ -49,3 +49,20 @@
 .dark .shell header .quotas button b,.dark .shell header .quotas button span{color:var(--ink)}
 .dark #sidebar :is(button:hover,button.active),.dark #panel :is(.memcard,.summary-row,select,input,textarea,.taskline){background:#292e40;color:var(--ink)}
 .dark #inspector :is(.feeditem,.costs,.feeditem b,.feeditem small){background:#252939;color:var(--ink)}
+#contextBar{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;font-size:12px;color:var(--muted);margin:0 0 15px}
+.contextChip{padding:5px 7px;gap:6px;font-size:12px;color:var(--ink);border:1px solid var(--border);border-radius:20px}
+.contextChip small,#contextBar small{font-size:12px;color:var(--muted)}
+.ring{width:19px;height:19px;border-radius:50%;background:conic-gradient(var(--accent) var(--angle),color-mix(in srgb,var(--accent) 18%,var(--border)) 0);mask:radial-gradient(transparent 43%,black 48%)}
+.ring.hot{--accent:#d88332}
+.contextOptions,.contextOptions summary{color:var(--muted);font-size:12px;margin:5px 0;cursor:pointer}
+.contextOptions label{display:inline-flex;align-items:center;margin-right:12px;gap:4px}
+.contextOptions input,.row>input[type=checkbox]{width:16px}
+.inputCopy summary{cursor:pointer;color:var(--accent);margin:8px 0}.inputCopy pre{max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.reading #contextBar{display:none}
+.splitView{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
+.splitView section{max-height:61vh;overflow:auto;overflow-wrap:anywhere;padding:0 12px;border:1px solid var(--border);border-radius:12px}
+.splitView section>.row{position:sticky;top:0;background:var(--soft);padding:6px}
+@media(max-width:710px){.splitView{grid-template-columns:minmax(0,1fr)}}
+#sidebar{overflow-x:hidden}
+@media(max-width:850px){.compact.expanded #sidebar{display:flex}}
+@media print{.dark,.dark #printing,.dark #printing *{color:#000!important;background:white!important}}

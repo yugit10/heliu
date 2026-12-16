@@ -1,6 +1,6 @@
 """Offline rendering check for the same UI used by the desktop host. Requires Playwright and Edge."""
 from pathlib import Path
-import tempfile, sys, threading, logging
+import tempfile, sys, threading, logging, re
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from playwright.sync_api import sync_playwright, expect
 from werkzeug.serving import make_server
@@ -128,12 +128,34 @@ def run():
         page.click('[data-act=confirm]')
         page.wait_for_selector('#result article')
         expect(page.locator('#events .event')).to_have_count(6)
+        expect(page.locator('#contextBar .ring')).to_have_count(3)
+        page.locator('.contextChip').first.click()
+        expect(page.locator('#panel')).to_contain_text('合流组装的输入')
+        page.keyboard.press('Escape')
+        page.get_by_text('存为共享资料',exact=True).click()
+        page.wait_for_selector('#toast:has-text("已保存到项目资料")')
+        page.get_by_text('接续新任务',exact=True).click()
+        expect(page.locator('#panel textarea')).to_have_value(re.compile('下一步要求'))
+        page.keyboard.press('Escape')
         page.get_by_text('成果工作区',exact=True).click()
         page.get_by_label('对照成果').select_option('work_b')
         expect(page.locator('.reader article')).to_have_count(2)
         page.keyboard.press('Escape')
         page.select_option('#projectPick','')
         expect(page.locator('#goal')).to_have_value('为科研小组设计实验')
+        page.click('#sidebar [data-act=new]')
+        page.fill('#goal','分屏测试')
+        page.select_option('#size','quick')
+        page.click('#start')
+        page.click('[data-act=confirm]')
+        page.wait_for_selector('#result article')
+        page.click('[data-act=board]')
+        expect(page.locator('#panel .taskline').first).to_be_visible()
+        for i in range(2):
+            page.locator('#panel input[type=checkbox]').nth(i).check()
+        page.get_by_text("分屏对照 2 / 2",exact=True).click()
+        expect(page.locator('.splitView article')).to_have_count(2)
+        page.keyboard.press('Escape')
         page.keyboard.press("Control+k")
         page.get_by_placeholder('任务、正文、项目、资料、记忆或操作').fill('实验条件')
         page.get_by_placeholder('任务、正文、项目、资料、记忆或操作').fill('项目内的研究方案')
@@ -156,6 +178,8 @@ def run():
         page.reload()
         expect(page.locator('#goal')).to_have_value('离线草稿')
         expect(page.locator('html')).to_have_class('dark')
+        page.set_viewport_size(dict(width=1335,height=860))
+        assert page.locator('#sidebar').evaluate("e=>e.scrollWidth===e.clientWidth")
         page.screenshot(path='.local/window.png')
         assert not errors,errors
         print('Desktop UI offline smoke passed')

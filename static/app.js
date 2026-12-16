@@ -68,7 +68,7 @@ function defaults(){
 }
 function provider(id){return config.providers[id]?.name||({manual:'历史接力',dsh:'DSH',example:'离线示例'}[id]||'待分配')}
 function requestBody(){
-  return {accept:$('#accept').value.trim(),notes:[...noteClips.keys()],omit:[...omitted],project:space?.id,files:[...picked],remember:useMemory,goal:$('#goal').value.trim(),size:$('#size').value==='save'?'quick':$('#size').value,economy:$('#size').value==='save',roles,settings:config.settings,important:$('#important').checked}
+  return {extract:$('#extract').checked,compactInput:$('#compactInput').checked,staged:$('#staged').checked,accept:$('#accept').value.trim(),notes:[...noteClips.keys()],omit:[...omitted],project:space?.id,files:[...picked],remember:useMemory,goal:$('#goal').value.trim(),size:$('#size').value==='save'?'quick':$('#size').value,economy:$('#size').value==='save',roles,settings:config.settings,important:$('#important').checked}
 }
 async function syncPlan(){
   const n=++previewId, obj=requestBody()
@@ -113,6 +113,7 @@ function showBoard(){
   }
   if(route)tip=route.group+'任务 · 已发起 '+route.attempts.length+' / '+route.total+' 次调用 · 点击步骤查看详情'
   inspector()
+  contextBar()
   $('#planSummary').textContent=!$('#goal').value.trim()?'输入后预估用量':preview?.error||(preview?.routing?'计划 '+n+' 步 · 最多 '+preview.routing.total+' 次'+($('#important').checked?' · 重要审阅':''):'正在预估…')
   legend.replaceChildren(icon('cursor'),el('span','',tip))
 }
@@ -130,13 +131,25 @@ function render(){
   head.append(el('h2','',demo?'AI 工作坊策划 · 离线示例':'任务目标'),badge(r.status),el('div','spacer'))
   if(['running','waiting'].includes(r.status)) head.append(button('停止','stop','stop','outline'))
   else{
-    if(['stopped','failed'].includes(r.status))head.append(button('继续','resume','redo','primary'))
+    if(['stopped','failed'].includes(r.status))head.append(button(r.blocked?'精简后继续':'继续','resume','redo','primary'))
     head.append(button('复用目标','reuse','copy','outline'))
     if(!demo){const del=button('','delete','trash','icon');del.title='删除任务';head.append(del)}
   }
   const events=r.routing?activity(r):null
   $('#overview').replaceChildren(head,el('p','goal',r.goal))
   taskExtras(r,head)
+  if(!demo&&r.routing){
+    if(r.status==='running'&&!r.side&&Object.values(r.steps).some(s=>s.status==='pending')){
+      if(r.staged||r.pauseAfter)head.append(el('small','','阶段后暂停'))
+      else head.append(localButton('本阶段后暂停',()=>update('pause'),'outline'))
+    }
+    if(!['running','waiting'].includes(r.status))head.append(localButton('接续新任务',()=>continueTask(r),'quiet'))
+    if(r.status==='done'&&r.project)head.append(localButton('存为共享资料',async()=>{
+      if(!confirm('把当前最终稿保存到本项目资料库？以后勾选后可供其他模型引用。'))return
+      rememberProject(await api('projects/'+r.project+'/files',{name:'成果-'+r.id.slice(0,8)+'.md',text:chosen(r.steps.final)}))
+      notify('已保存到项目资料')
+    },'quiet'))
+  }
   if(events)$('#overview').append(events)
   if(r.status==='done')collapseDetails(r,head)
   if(r.references?.length)$('#overview').append(localButton('查看已引用的 '+r.references.length+' 条记忆',()=>showReferences(r.references,true)))
@@ -174,7 +187,7 @@ function render(){
     read.id='readMode';bar.append(read)
     result.append(bar,markdown(chosen(r.steps.final)))
   }else if(r.status==='stopped'){
-    result.append(el('p','','任务已停止。继续时将保留已完成的成果。'))
+    result.append(el('p','thread-note',r.checkpoint||'任务已停止。继续时将保留已完成的成果。'))
   }else for(const [key,s] of pending){
     const b=button('','step',null,'taskline')
     b.dataset.key=key
@@ -212,6 +225,7 @@ function modal(title){
 const pages={appearance:['外观与通知','monitor'],models:['模型与密钥','plug'],limits:['分工与额度','sliders'],team:['团队角色','users'],privacy:['数据与隐私','monitor'],help:['使用指南','book']}
 function settingsPage(id){
   modal('设置')
+  api('vault?project='+scopeId()).catch(()=>{})
   dialog.classList.add('config')
   const nav=$('#settings-nav')
   nav.hidden=false
@@ -221,12 +235,12 @@ function settingsPage(id){
     if(key===id)link.setAttribute('aria-current','page')
     nav.append(link)
   }
-  nav.append(el('small','','合流　v1.4.0'))
+  nav.append(el('small','','合流　v1.5.0'))
   panel.append(el('h2','subtitle',pages[id][0]))
 }
 function privacy(){
   settingsPage('privacy')
-  panel.append(markdown('## 本机存储\n任务和上游成果以明文存放在 .local/runs.sqlite。删除任务只影响本机的合流记录。团队配置、额度策略和反重力模型列表在 .local 目录中。\n## 密钥保护\n勾选加密保存后，只有当前 Windows 用户的本机环境可解密。可在「模型与密钥」清除。环境变量需在系统中单独管理。\n## 跨服务传递\n目标、角色和所需的上游资料会传给参与该步的服务商。调用上限为 0 的渠道不参与新任务。CLI 可能另存历史，反重力通过进程参数接收指令。\n## 额度查询\n打开应用时和每 30–60 秒查询已配置渠道的用量。只查询账户数据，不发起生成任务。'))
+  panel.append(markdown('## 本机存储\n草稿、输入快照、任务和上游成果以明文存放在 .local/runs.sqlite。删除任务只影响本机的合流记录。团队配置、额度策略和反重力模型列表在 .local 目录中。\n## 密钥保护\n勾选加密保存后，只有当前 Windows 用户的本机环境可解密。可在「模型与密钥」清除。环境变量需在系统中单独管理。\n## 跨服务传递\n目标、角色和所需的上游资料会传给参与该步的服务商。调用上限为 0 的渠道不参与新任务。CLI 可能另存历史，反重力通过进程参数接收指令。\n## 额度查询\n打开应用时和每 30–60 秒查询已配置渠道的用量。只查询账户数据，不发起生成任务。'))
   const row=el('label','remember'),toggle=el('input')
   toggle.type='checkbox';toggle.checked=ui.mask
   toggle.onchange=()=>{ui.mask=toggle.checked;saveUi()}
@@ -379,7 +393,7 @@ async function stepDetail(key){
   const data=await api('runs/'+r.id+'/prompt/'+key)
   if(current?.id!==r.id||selected!==key||!dialog.open)return
   const details=el('details')
-  details.append(el('summary','','查看本轮指令'),el('pre','',data.prompt))
+  details.append(el('summary','',s.inputCopy?'查看本轮指令':'按当前规则重建指令'),el('pre','',data.prompt))
   if(s.status==='waiting'){
     const copy=button('复制指令','copyPrompt','copy','outline')
     copy.onclick=()=>copyText(data.prompt)
@@ -425,12 +439,13 @@ async function confirmStart(trial=false){
   const obj=requestBody()
   if(trial){
     if(!config.providers.deepseek.ready)return notify('请先保存 DeepSeek 官方密钥')
-    obj.accept='';obj.files=[];obj.notes=[];obj.remember=false;obj.roles=defaults();obj.size='full';obj.economy=false;obj.important=false
+    obj.compactInput=false;obj.staged=false;obj.accept='';obj.files=[];obj.notes=[];obj.remember=false;obj.roles=defaults();obj.size='full';obj.economy=false;obj.important=false
     obj.goal='三家自动联调 · 24 人分为 4 组，线下读书会只有 30 分钟，无网且不能花钱。原方案是 5 分钟签到、12 分钟在线视频、每组展示 4 分钟、3 分钟总结。算清超时量，给出离线且每组都能展示的 30 分钟安排和验收条件。只使用文字，每步不超过 180 字。'
     obj.settings={...config.settings,rounds:0,mode:'通用',limits:{codex:2,agy:2,deepseek:2,claude:0},total:6}
   }
   if(!obj.goal){$('#goal').focus();notify('先写下你想完成的任务');return}
-  const {plan,routing,steps:planned,sources,memoryUsed,references,digest}=await api('preview',obj)
+  const data=await api('preview',obj)
+  const {plan,routing,steps:planned,sources,memoryUsed,references,digest}=data
   confirmed={...obj,plan,trial,digest}
   modal(trial?'确认三家联调':'确认协作 · '+routing.group+'任务')
   if(space||sources.length)panel.append(el('p','hint','项目 · '+[space?.name||'个人工作区',memoryUsed?'包含记忆':'不含记忆',...sources].join(' / ')))
@@ -448,6 +463,7 @@ async function confirmStart(trial=false){
     row.append(el('b','',provider(key)),el('span','',steps.map(k=>planned[k].title).join('、')||'仅作替补'),el('small','',steps.length+' / '+cap+' 次'))
     panel.append(row)
   }
+  confirmContext(obj,data)
   learningExplanation(routing)
   if(obj.accept)panel.append(el('p','hint','验收条件　'+obj.accept))
   if(obj.important)panel.append(el('p','thread-note','已选择重要审阅，可能使用预留额度。'))
@@ -464,6 +480,7 @@ async function act(b){
   if(b.dataset.template){dialog.close();navigate(null);$('#goal').value=templates[+b.dataset.template];scheduleDraft();await syncPlan();$('#goal').focus();return}
   if(action!=='menu')document.body.classList.remove('expanded')
   switch(action){
+    case 'board':taskBoard();break
     case 'appearance':appearance();break
     case 'sources':sourceMenu();break
     case 'samples':sampleMenu();break
@@ -539,7 +556,8 @@ async function act(b){
       if(!confirmed.trial){$('#goal').value='';$('#accept').value='';noteClips.clear();picked.clear();omitted.clear();useMemory=true;await flushDraft()}
       navigate(created);await refresh();break
     }
-    case 'stop':case 'resume':await update(action);break
+    case 'stop':await update(action);break
+    case 'resume':if(!current.blocked||confirm('精简共享资料与上游成果后重试，保留原有调用计数。可能产生费用，继续吗？'))await update(action);break
     case 'delete':if(confirm('删除此任务及所有步骤记录？'))await update('delete');break
     case 'copy':await copyText(chosen(current.steps.final));break
     case 'copyStep':await copyText(current.steps[selected].output);break
@@ -551,12 +569,12 @@ async function refresh(){
   const token=serial
   const list=await api('runs')
   if(token!==serial)return
-  checkAlerts(list);runs=list;historyList()
+  checkAlerts(list);runs=list;historyList();refreshBoard()
   updateQuotas()
   if(current&&['running','waiting'].includes(current.status)){
     const next=await api('runs/'+current.id)
     if(token!==serial)return
-    const changed=next.status!==current.status||Object.keys(next.steps).some(k=>next.steps[k].status!==current.steps[k]?.status||current.steps[k]?.provider!==next.steps[k].provider)
+    const changed=next.pauseAfter!==current.pauseAfter||next.status!==current.status||Object.keys(next.steps).some(k=>next.steps[k].status!==current.steps[k]?.status||current.steps[k]?.provider!==next.steps[k].provider)
     if(changed){
       const refreshStep=dialog.open&&$('#dialog-title').textContent.startsWith(next.steps[selected]?.title+' ·')&&(current.side||current.steps[selected].status!==next.steps[selected].status)
       current=next;render()
@@ -644,6 +662,8 @@ async function init(){
   $('#goal').oninput=()=>{clearTimeout(debounce);debounce=setTimeout(syncPlan,300)}
   $('#size').onchange=()=>{if($('#size').value==='save')$('#important').checked=false;syncPlan()}
   $('#important').onchange=()=>{if($('#important').checked&&$('#size').value==='save')$('#size').value='auto';syncPlan()}
+  for(const id of ['extract','compactInput','staged','accept'])$('#'+id).onchange=syncPlan
+  $('#accept').addEventListener('input',()=>{clearTimeout(debounce);debounce=setTimeout(syncPlan,300)})
   await restoreUi()
   await setupSpaces()
   await syncPlan()

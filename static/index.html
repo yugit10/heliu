@@ -20,6 +20,7 @@
 <script src="/static/projects.js" defer></script>
 <script src="/static/workbench.js" defer></script>
 <script src="/static/preferences.js" defer></script>
+<script src="/static/context.js" defer></script>
 <script src="/static/tasks.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>
@@ -31,6 +32,7 @@
   <button class="primary add" data-act="new" data-icon="plus">新建任务</button>
   <nav>
     <button data-act="sources" data-icon="file">资料与记忆</button>
+    <button data-act="board" data-icon="panel">任务看板</button>
     <button data-act="inbox" data-icon="clock">待处理<span id="inboxCount">0</span></button>
   </nav>
   <div class="history-label">任务记录<button title="全局搜索 Ctrl + K" aria-label="搜索记录" class="icon" data-act="search" data-icon="search"></button></div>
@@ -59,6 +61,11 @@
       <div class="composer">
         <textarea id="goal" rows="3" maxlength="12000" aria-label="任务目标" placeholder="描述你的目标、背景和交付要求，团队将自动分工、交叉审阅并汇总结果…"></textarea>
         <details class="acceptBox"><summary>验收条件 · 可选</summary><textarea rows="2" id="accept" maxlength="800" placeholder="例如总时长必须为 90 分钟，每组都要有可验证的成果"></textarea></details>
+        <details class="contextOptions"><summary>上下文与执行</summary>
+          <label><input id="extract" type="checkbox" checked>长文件按目标摘录</label>
+          <label><input id="compactInput" type="checkbox">精简输入</label>
+          <label><input id="staged" type="checkbox">每阶段结束后暂停</label>
+        </details>
         <div id="citations" hidden></div>
         <div class="actions">
           <button data-act="sources" data-icon="plus" class="quiet cite">引用资料</button>
@@ -73,6 +80,7 @@
         <button data-act="limits" class="quiet" data-icon="sliders">分工与预算</button>
       </div>
     </section>
+    <div id="contextBar" hidden></div>
     <section id="overview" hidden></section>
     <section id="result" hidden></section>
     <details id="workflow"><summary>协作流程　<span class="count" id="count"></span></summary>

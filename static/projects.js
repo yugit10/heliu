@@ -25,6 +25,10 @@ function switchSpace(id,initial=false){
     $('#size').value=draft?.economy?'save':draft?.size||'auto'
     omitted=new Set(draft?.omit||[])
     picked=new Set((draft?.files||[]).filter(k=>space?.files[k]));useMemory=draft?.remember??true
+    $('#extract').checked=draft?.extract??true
+    $('#compactInput').checked=!!draft?.compactInput
+    $('#staged').checked=!!draft?.staged
+    $('.contextOptions').open=!!(draft?.staged||draft?.compactInput||draft?.extract===false)
     $('.acceptBox').open=!!draft?.accept
     if(!initial)navigate(null)
   }

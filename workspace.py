@@ -64,7 +64,7 @@ def register(app,engine,payload):
             if key=="prefs":
                 value={k:v for k,v in value.items() if k in ("theme","width","mask","compact","alerts","project") and type(v) in (bool,int,str)}
             elif key.startswith("draft:"):
-                value={k:v for k,v in value.items() if k in ("goal","accept","important","economy","size","remember","compactInput","extract") and type(v) in (str,bool)}
+                value={k:v for k,v in value.items() if k in ("goal","accept","important","economy","size","remember","compactInput","extract","staged") and type(v) in (str,bool)}
                 if not (value.get("goal") or value.get("accept")):
                     db.execute("DELETE FROM desktop WHERE key=?",(key,))
                     return jsonify(ok=True)
