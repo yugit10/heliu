@@ -42,7 +42,7 @@ function stateForCode(){
   if(!codeState.has(space.id)){
     const ids=['codex','agy','deepseek']
     const primary=space.primary||ids.find(k=>config.providers[k]?.ready&&config.settings.limits[k])||'codex'
-    codeState.set(space.id,{list:[],new:[],files:new Map(),primary,profiles:defaultProfiles(),backup:'',total:Math.min(config.settings.limits[primary]||1,4),staged:false,background:''})
+    codeState.set(space.id,{list:[],new:[],files:new Map(),primary,follow:space.followStrategy??!space.primary,profiles:defaultProfiles(),backup:'',total:Math.min(config.settings.limits[primary]||1,4),staged:false,background:''})
   }
   return codeState.get(space.id)
 }
@@ -127,7 +127,13 @@ function codeOptions(state){
   const ids=['codex','agy','deepseek']
   const primary=codeChoice(state.primary,ids,'执行模型')
   const auto=state.backup==='auto',parallel=auto||state.backup==='parallel'
+  if(!state.backup){
+    primary.insertBefore(new Option('跟随策略 · '+config.strategies[config.dispatch],'strategy'),primary.firstChild)
+    if(state.follow)primary.value='strategy'
+  }
   primary.onchange=()=>{
+    state.follow=primary.value==='strategy'
+    if(state.follow)return codeOptions(state)
     if(state.partner===primary.value)state.partner=state.primary
     state.primary=primary.value
     if(!parallel)state.backup=''
@@ -143,11 +149,11 @@ function codeOptions(state){
     $('#planSummary').textContent=auto&&state.readOnly?'仅汇总审阅建议，不修改文件':'全部交付后合并验证，确认差异后写入'
     return
   }
-  const ceiling=Math.max(1,Math.min(8,config.settings.total,config.settings.limits[state.primary]+(config.settings.limits[state.backup]||0)))
+  const ceiling=Math.max(1,Math.min(8,config.settings.total,!state.backup&&state.follow?Math.max(config.settings.limits.codex,config.settings.limits.agy):config.settings.limits[state.primary]+(config.settings.limits[state.backup]||0)))
   state.total=Math.min(ceiling,state.total)
   const count=choices(Array.from({length:ceiling},(_,i)=>[String(i+1),'最多 '+(i+1)+' 次']),String(state.total),'工程调用上限')
   count.onchange=()=>state.total=Number(count.value)
-  bar.append(backup,primary,profileInput(state.primary,state.profiles),count,rowCheck('每轮暂停',state.staged,v=>state.staged=v))
+  bar.append(backup,primary,...(!state.backup&&state.follow?['codex','agy']:[state.primary]).map(k=>profileInput(k,state.profiles)),count,rowCheck('每轮暂停',state.staged,v=>state.staged=v))
   root.append(bar)
   if(state.backup){
     const backupBar=profileInput(state.backup,state.profiles,'替补')
@@ -186,8 +192,8 @@ function parallelOptions(state,root,ids,primary){
   block.append(actions)
   if(auto){
     const planners=team.filter(k=>k!=='deepseek'&&config.settings.limits[k]>=2)
-    if(!planners.includes(state.lead))state.lead=planners[0]
-    const lead=choices(planners.map(k=>[k,shortModel(k)+' 规划']),state.lead,'规划模型')
+    if(!planners.includes(state.lead))state.lead=planners.length?'strategy':null
+    const lead=choices([['strategy','跟随调度策略'],...planners.map(k=>[k,shortModel(k)+' 规划'])],state.lead,'规划模型')
     lead.onchange=()=>state.lead=lead.value
     if(planners.length)actions.append(lead,rowCheck('规划后先确认',!!state.reviewPlan,v=>state.reviewPlan=v))
     else actions.append(el('small','error','Codex 或 Gemini 至少需有两次调用预算'))
@@ -289,9 +295,16 @@ async function previewCode(){
     if(jobs.some(job=>!job.paths.length))return notify('每个模型至少需要一份可写文件，可点击「均分文件」')
     Object.assign(obj,{parallel:jobs,total:jobs.length})
   }
+  obj.followStrategy=(!s.backup&&s.follow)||(s.backup==='auto'&&s.lead==='strategy')
   const data=await api('code/preview',obj)
+  if(data.policy.decision){
+    if(data.plan)obj.planner=data.plan.provider
+    else obj.chain=[data.policy.decision.primary]
+    obj.total=data.policy.total
+  }
   if(scopeId()!==project)return
   modal('确认工程任务');dialog.classList.add('wide')
+  if(data.policy.decision)panel.append(decisionNote(data.policy.decision))
   panel.append(el('h3','',obj.chain.map(k=>profileName(k,obj.profiles)).join(parallel?' + ':' → ')+' · 最多 '+obj.total+' 次调用'),
     el('p','hint',obj.reviewOnly?'各组共享所选文件与项目背景，各审阅一次。':parallel?'各组共享所选文件与项目背景，各提交一次。任一组失败则不合并。统一验证通过并确认差异后才能写入原目录。':'所有选中文件、项目背景和后续修改都可发送给以上渠道。额度不足时按顺序接续，失败也计入上限。只在你确认差异后写回原目录。'))
   if(obj.chain.includes('deepseek'))panel.append(el('p','thread-note','DeepSeek 按量付费 · 本次 ¥'+data.policy.taskCny+' / 每日 ¥'+data.policy.dayCny))
@@ -320,7 +333,7 @@ async function previewCode(){
   }
   panel.append(localButton(obj.reviewPlan?'生成分工 · 1 次调用':'确认并执行',async()=>{
     const r=await api('code/start',{...obj,digest:data.digest})
-    if(space?.id===project)Object.assign(space,{profiles:r.profiles,primary:r.dev.active})
+    if(space?.id===project)Object.assign(space,{profiles:r.profiles,primary:r.dev.active,followStrategy:!!r.routing.decision})
     if(scopeId()===project){$('#goal').value='';$('#accept').value='';await flushDraft();codeState.delete(project);navigate(r)}
     await refresh()
   },'primary runCode'))
@@ -394,7 +407,7 @@ function showSession(r,view){
   }
   if(!active){
     const foot=el('div','row wrap codeFoot')
-    foot.append(localButton(d.rework?'取消返工标记':'标记需要返工',()=>codeAction(r,'rework',{value:!d.rework}),'quiet'))
+    if(r.routing?.attempts?.length)foot.append(reviewControl(r))
     if(!['draft','applying','undoing'].includes(d.state))foot.append(el('div','spacer'),localButton('删除本地任务与快照',async()=>{
       if(!confirm('永久删除该任务的输入、记录与本地 Git 快照？以后不能用合流回滚此任务。不会修改原工程或退还调用预算。'))return
       await api('code/'+r.id+'/forget',{head:d.head,confirm:true})

@@ -75,7 +75,7 @@ def prepare(goal, roles, settings, options, important=False, requested="auto"):
     p["warnings"], p["penalty"] = [], {}
     for k in list(allowed):
         percent = options[k].get("remaining",100)
-        if percent < p["reserve"] and not important:
+        if percent<=0 or (percent < p["reserve"] and not important):
             allowed.pop(k)
             p["warnings"].append(options[k].get("name",k)+" 触发保留线")
         elif percent < p["low"]:
@@ -116,7 +116,12 @@ def allocate(p, steps):
         plan = {**fixed, **dict(zip(keys,choice))}
         score = sum((12 if k in ("plan","final") else 8) for k in keys if plan[k] == p["preferred"].get(k))
         score += sum(p.get("history",{}).get(k.split("_",1)[0],{}).get(v,{}).get("score",0) for k,v in zip(keys,choice))
-        score += 14 * len(set(plan.values()) - {None, "claude"})
+        if p.get("decision"):
+            # Prioritize the chosen lead while still reserving independent reviews.
+            score += sum(16 if k in ("plan","final") else 5 for k in keys if plan[k]==p["preferred"].get(k))
+            score -= 12 * choice.count("deepseek")
+        else:
+            score += 14 * len(set(plan.values()) - {None, "claude"})
         for a,b,weight in (("work_a","work_b",20),("review_a","work_b",50),("review_b","work_a",50),("review_a","review_b",6)):
             if a in plan and b in plan and plan[a]!=plan[b]:
                 score += weight

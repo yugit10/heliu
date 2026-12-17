@@ -74,7 +74,7 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(self.c.get('/api/report').json["models"]["codex"]["failed"],1)
 
     def test_reports_and_provider_limits(self):
-        self.start()
+        self.start(limits=dict(codex=0,agy=0,deepseek=2))
         self.c.post(self.path+"rate",json={"stars":5})
         self.assertEqual(self.send(1,provider="deepseek").status_code,201)
         self.wait()
@@ -177,8 +177,10 @@ class GuardTests(unittest.TestCase):
             self.assertFalse(self.c.post("/api/preview",json=body).json["routing"]["history"])
             self.start()
             self.c.post(self.path+"rate",json={"stars":1})
+            self.c.post("/api/feedback/"+self.rid,json={"value":"rework"})
         plan=self.c.post("/api/preview",json=body).json["routing"]
-        self.assertLess(plan["history"]["final"]["deepseek"]["score"],0)
+        self.assertEqual(plan["history"]["final"]["codex"]["firstPass"],0)
+        self.assertLess(plan["history"]["final"]["codex"]["score"],0)
         space=self.c.post("/api/projects",json={"name":"新项目"}).json
         self.assertFalse(self.c.post("/api/preview",json=dict(body,project=space["id"])).json["routing"]["history"])
         economy=self.c.post("/api/preview",json=dict(body,economy=True)).json

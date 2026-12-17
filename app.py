@@ -14,6 +14,8 @@ import memory
 import vault
 import workspace
 import coding
+import dispatch
+import performance
 from workflow import packed_prompt
 import artifacts
 from learning import learn
@@ -67,6 +69,7 @@ def create_app(db_path=None, invoke=providers.invoke):
         prefs = providers.DATA / "team.json"
         providers.restore()
     engine = Engine(db_path, invoke)
+    performance.register(app,engine,payload)
     quotas = Quotas()
     history_store = QuotaHistory(db_path)
     spaces = projects.register(app,db_path,payload,validate_roles)
@@ -132,6 +135,7 @@ def create_app(db_path=None, invoke=providers.invoke):
         settings = read_settings()
         return jsonify(roles=ROLES, team=team, providers=providers.catalog(), steps=new_steps(), example=example(),
                        autoModels=bool(prefs and providers.agy_path()),strengths=coding.STRENGTHS,
+                       dispatch=dispatch.strategy(engine.path),strategies=dispatch.MODES,
                        settings=settings, google=providers.google_info(),models=providers.model_options(),codexDefault=providers.local_default())
 
     def read_settings():
@@ -207,7 +211,7 @@ def create_app(db_path=None, invoke=providers.invoke):
 
     @app.get("/api/changes")
     def changes():
-        return jsonify(dirty=list(quotas.dirty), spent=engine.ledger.today()/1e6)
+        return jsonify(dirty=list(quotas.dirty), spent=engine.ledger.today()/1e6,dispatch=dispatch.strategy(engine.path))
 
     @app.get("/api/runs")
     def history():
@@ -230,7 +234,11 @@ def create_app(db_path=None, invoke=providers.invoke):
             raise ValueError("任务与项目资料合计超过 19000 字，请缩短。")
         options=quotas.options()
         options["deepseek"]["spent"]=engine.ledger.today()/1e6
-        p = routing.prepare(goal, roles, obj.get("settings", {}), options, obj.get("important") is True, obj.get("size","auto"))
+        settings=spaces.get(obj["project"]).get("settings") if obj.get("project") else None
+        p = routing.prepare(goal, roles, obj.get("settings",settings or read_settings()), options, obj.get("important") is True, obj.get("size","auto"))
+        mode=dispatch.strategy(engine.path)
+        if obj.get("dispatch",mode)!=mode:raise ValueError("调度策略已切换，请刷新后重新预览")
+        dispatch.plan(p,mode,goal,options,obj.get("size","auto"),obj.get("important") is True)
         if obj.get("economy") is True:
             if obj.get("important") or obj.get("size")!="quick":
                 raise ValueError("节省模式仅支持直答")

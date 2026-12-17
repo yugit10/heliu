@@ -80,3 +80,14 @@
 .working{color:var(--accent)}
 @media(prefers-reduced-motion:no-preference){.working{animation:workingPulse 2s ease-in-out infinite}}
 @keyframes workingPulse{50%{opacity:.62}}
+.routeChoice{display:flex;align-items:center;gap:14px;border:1px solid var(--border);padding:16px 18px;margin:12px 0;border-radius:14px}
+.routeChoice.selected{border-color:var(--accent);background:var(--soft)}
+.routeChoice>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.routeChoice>div>div,.perfCards small,.firstReview small{color:var(--muted);font-size:13px;margin-top:4px}
+.routeChoice button{flex-shrink:0}
+.perfCards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:16px 0}
+.perfCards div{padding:14px 16px;border-radius:14px;background:var(--soft)}
+.perfCards strong{display:block;font-size:18px;margin-top:4px;font-variant-numeric:tabular-nums}
+.perfScroll{overflow:auto}.perfScroll .stats{white-space:nowrap;font-variant-numeric:tabular-nums}
+.perfScroll .stats td:first-child{white-space:normal;overflow-wrap:anywhere;min-width:132px;max-width:200px}
+.perfFilters,.firstReview{margin:12px 0}.workerText{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;padding:14px;border:1px solid var(--border);border-radius:12px}

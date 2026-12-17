@@ -9,6 +9,7 @@ from collections import Counter
 from contextlib import closing
 from flask import jsonify
 import providers
+import dispatch
 import routing
 import handover
 import isolated
@@ -69,6 +70,10 @@ def planner_prompt(r,files):
 {"summary":"分工摘要","contract":"共用约定","jobs":[{"provider":"成员代号","paths":["路径"],"note":"交付要求与依据"}],"unused":[]}
 """
     prompt+="成员及能力偏好\n"+json.dumps(plan["members"],ensure_ascii=False)
+    decision=r["routing"].get("decision")
+    if decision:
+        lead=NAMES[decision["primary"]]
+        prompt+="\n当前策略 "+decision["label"]+"，优先由 "+lead+" 负责本次目标的主要交付。建模、关键架构和核心实现优先交给团队中的 Codex。"
     prompt+="\n目标\n"+r["goal"]+"\n验收条件\n"+r["criteria"]
     prompt+="\n仅审阅，按文件分派审阅重点，禁止修改" if d.get("reviewOnly") else "\n合并后验证\n"+isolated.PRESETS[d["verify"]]
     prompt+="\n背景与记忆\n"+d["background"]+"\n"+d.get("recall","")
@@ -235,6 +240,7 @@ class Coding:
             p=self.spaces.get(r["project"])
             p["profiles"]=r.get("profiles",{})
             p["primary"]=r["dev"]["active"]
+            p["followStrategy"]=bool(r["routing"].get("decision"))
             self.spaces.save(p)
 
     def verify(self,rid,obj):
@@ -371,6 +377,20 @@ class Coding:
         chain=obj.get("chain")
         policy=routing.policy(p.get("settings") or self.settings())
         total=obj.get("total")
+        if obj.get("followStrategy") is True:
+            planning="planner" in obj
+            if (not isinstance(chain,list) or "parallel" in obj or not planning and len(chain)!=1
+                    or type(total) is not int or not 1<=total<=8):
+                raise ValueError("自动调度仅支持单模型或 AI 自动分工")
+            pick=dispatch.decide(dispatch.strategy(self.engine.path),checked(obj.get("goal"),5000),
+                                 policy,self.quotas.options(),chain if planning else ("codex","agy"),2 if planning else 1)
+            selected=pick["primary"]
+            if not selected:raise ValueError("没有符合预算的订阅模型，请检查额度、登录或手动选择")
+            if planning:obj=dict(obj,planner=selected)
+            else:
+                chain=[selected]
+                total=min(total,policy["limits"][selected])
+            policy["decision"]=pick
         if (not isinstance(chain,list) or not chain or not all(isinstance(k,str) and k in NAMES and policy["limits"][k] for k in chain)
                 or len(set(chain))!=len(chain) or type(total) is not int or not 1<=total<=min(8,policy["total"])):
             raise ValueError("请检查执行模型、替补顺序与调用上限")
@@ -797,6 +817,8 @@ class Coding:
                 return dict(ok=True)
             if action=="rework":
                 d["rework"]=obj.get("value") is True
+                if d["rework"]:r["firstReview"]="rework"
+                elif r.get("firstReview")=="rework":r.pop("firstReview",None)
                 self.engine.save(r)
                 return r
             if action in ("handoff","continue") and d["state"]=="draft":

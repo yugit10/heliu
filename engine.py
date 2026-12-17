@@ -211,7 +211,7 @@ class Engine:
                         status="failed" if error else "done", ended=time.time())
             if run.get("routing"):
                 attempt = next(a for a in reversed(run["routing"]["attempts"]) if a["key"]==key)
-                attempt.update(status=step["status"],ended=step["ended"],usage=usage)
+                attempt.update(status=step["status"],ended=step["ended"],usage=usage,profile=profile,microCny=expense)
                 if sid and not error and role["provider"] in ("agy","claude"):
                     token=(rid,attempt["time"],key)
                     self.pending_windows.add(token)

@@ -94,9 +94,9 @@ function learningExplanation(p){
   const data=Object.entries(p.history||{})
   details.append(el('summary','',data.length?'查看历史分工依据':'同类样本不足，沿用默认分工'))
   for(const [stage,models] of data)for(const [name,x] of Object.entries(models)){
-    details.append(el('p','hint',(kinds[stage]||stage)+' · '+provider(name)+' · '+x.samples+' 次 · 成功 '+Math.round(x.success*100)+'% · 均耗时 '+x.seconds.toFixed(1)+' 秒 · 重跑 '+x.changes+' 次'+(x.rating?' · '+x.rating.toFixed(1)+' 星':'')+(x.cost?' · 平均 '+yuan(x.cost):'')+' · 权重调整 '+x.score))
+    details.append(el('p','hint',(kinds[stage]||stage)+' · '+provider(name)+' · '+x.samples+' 次 · 成功 '+Math.round(x.success*100)+'% · 均耗时 '+x.seconds.toFixed(1)+' 秒 · 重跑 '+x.changes+' 次'+(x.rating?' · '+x.rating.toFixed(1)+' 星':'')+(x.firstPass!=null?' · 首次通过 '+Math.round(x.firstPass*100)+'%':'')+(x.cost?' · 平均 '+yuan(x.cost):'')+' · 权重调整 '+x.score))
   }
-  details.append(el('p','hint','仅看当前工作区同类任务，每类步骤至少 5 次明确结果，评分至少 3 条才使用。额度限制始终优先。'))
+  details.append(el('p','hint','仅看当前工作区同类任务，每类步骤至少 5 次明确结果。星级和定稿首次验收各至少 3 条才计入。额度限制始终优先。'))
   panel.append(details)
 }
 function quotaName(id,w){

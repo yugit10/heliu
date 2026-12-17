@@ -69,7 +69,7 @@ function defaults(){
 }
 function provider(id){return config.providers[id]?.name||({manual:'历史接力',dsh:'DSH',example:'离线示例'}[id]||'待分配')}
 function requestBody(){
-  return {profiles:defaultProfiles(),extract:$('#extract').checked,compactInput:$('#compactInput').checked,staged:$('#staged').checked,accept:$('#accept').value.trim(),notes:[...noteClips.keys()],omit:[...omitted],project:space?.id,files:[...picked],remember:useMemory,goal:$('#goal').value.trim(),size:$('#size').value==='save'?'quick':$('#size').value,economy:$('#size').value==='save',roles,settings:config.settings,important:$('#important').checked}
+  return {dispatch:config.dispatch,profiles:defaultProfiles(),extract:$('#extract').checked,compactInput:$('#compactInput').checked,staged:$('#staged').checked,accept:$('#accept').value.trim(),notes:[...noteClips.keys()],omit:[...omitted],project:space?.id,files:[...picked],remember:useMemory,goal:$('#goal').value.trim(),size:$('#size').value==='save'?'quick':$('#size').value,economy:$('#size').value==='save',roles,settings:config.settings,important:$('#important').checked}
 }
 async function syncPlan(){
   if(isCode()){previewId++;preview=null;return}
@@ -92,7 +92,7 @@ function showBoard(){
   faces.replaceChildren(...members.map(avatar),el('span','',members.length+' 名成员'),icon('down'))
   $('#count').textContent=current?Object.values(steps).filter(s=>s.status==='done').length+' / '+n+' 步已完成':members.length+' 名成员 · '+n+' 个步骤'
   $('#editTeam').hidden=!!current
-  $('#strategy').textContent=config.settings.mode+'分工'
+  $('#strategy').textContent=current?.routing?.decision?.label||(config.settings.mode==='自动'?config.strategies[config.dispatch]:config.settings.mode+'分工')
   for(const [id,s] of Object.entries(steps)){
     const r=team[s.role],node=button('','step',null,'node '+id+' '+s.status)
     node.dataset.key=id
@@ -155,6 +155,7 @@ function render(){
   }
   if(events)$('#overview').append(events)
   if(r.status==='done')collapseDetails(r,head)
+  if(!demo&&r.status==='done'&&r.routing?.attempts?.length)$('#overview').append(reviewControl(r))
   if(r.references?.length)$('#overview').append(localButton('查看已引用的 '+r.references.length+' 条记忆',()=>showReferences(r.references,true)))
   if(r.memoryWarning)$('#overview').append(el('p','error',r.memoryWarning))
   if(r.project)$('#overview').append(el('p','hint',contextSummary(r)))
@@ -225,7 +226,7 @@ function modal(title){
   if(!dialog.open)dialog.showModal()
   panel.scrollTop=0
 }
-const pages={appearance:['外观与通知','monitor'],models:['模型与密钥','plug'],limits:['分工与额度','sliders'],team:['团队角色','users'],privacy:['数据与隐私','monitor'],help:['使用指南','book']}
+const pages={appearance:['外观与通知','monitor'],models:['模型与密钥','plug'],dispatch:['自动调度','sliders'],limits:['分工与额度','sliders'],team:['团队角色','users'],privacy:['数据与隐私','monitor'],help:['使用指南','book']}
 function settingsPage(id){
   modal('设置')
   api('vault?project='+scopeId()).catch(()=>{})
@@ -238,7 +239,7 @@ function settingsPage(id){
     if(key===id)link.setAttribute('aria-current','page')
     nav.append(link)
   }
-  nav.append(el('small','','合流　v2.3.0'))
+  nav.append(el('small','','合流　v2.4.0'))
   panel.append(el('h2','subtitle',pages[id][0]))
 }
 function privacy(){
@@ -349,7 +350,7 @@ function limits(){
   bar.append(mode,total,rounds)
   const tip=el('p','hint')
   mode.onchange=()=>tip.textContent={
-    自动:'根据目标关键词选择通用、开发或写作策略，优先由不同模型交叉核查。',
+    自动:'使用「自动调度」中的 '+config.strategies[config.dispatch]+'，结合上限与交叉审查安排分工。',
     通用:'优先由 Codex 规划和汇总，DeepSeek 分析约束，Gemini 编写方案。',
     开发:'优先把技术方案与定稿交给 Codex，DeepSeek 梳理约束，Gemini 复核两份结果。',
     写作:'优先由 Gemini 起草和定稿，DeepSeek 整理材料，Codex 核对要求。',
@@ -457,6 +458,7 @@ async function confirmStart(trial=false){
   const {plan,routing,steps:planned,sources,memoryUsed,references,digest}=data
   confirmed={...obj,plan,trial,digest}
   modal(trial?'确认三家联调':'确认协作 · '+routing.group+'任务')
+  if(routing.decision)panel.append(decisionNote(routing.decision,plan.final))
   if(space||sources.length)panel.append(el('p','hint','项目 · '+[space?.name||'个人工作区',memoryUsed?'包含记忆':'不含记忆',...sources].join(' / ')))
   if(obj.notes.length)panel.append(el('p','hint','已选择 '+obj.notes.length+' 段 Obsidian 摘录。'))
   if(references.length){
@@ -489,6 +491,9 @@ async function act(b){
   if(b.dataset.template){dialog.close();navigate(null);$('#goal').value=templates[+b.dataset.template];scheduleDraft();await syncPlan();$('#goal').focus();return}
   if(action!=='menu')document.body.classList.remove('expanded')
   switch(action){
+    case 'performance':await performancePage();break
+    case 'dispatch':dispatchPage();break
+    case 'delegations':await delegationPage();break
     case 'board':taskBoard();break
     case 'appearance':appearance();break
     case 'folder':openFolder();break
@@ -666,7 +671,12 @@ async function syncCatalog(manual=false){
 const quotas={}, qVersion={},pendingQueries=new Set()
 let nextQuota={deepseek:0,codex:0,agy:0}
 async function updateQuotas(){
-  const {dirty,spent:today}=await api('changes');if(spent!==today){spent=today;inspector()}
+  const {dirty,spent:today,dispatch}=await api('changes');if(spent!==today){spent=today;inspector()}
+  if(dispatch&&dispatch!==config.dispatch){
+    config.dispatch=dispatch
+    if(!current){if(isCode())codeOptions(stateForCode());else await syncPlan()}
+    if(dialog.open&&$('#settings-nav [data-act=dispatch].chosen'))dispatchPage()
+  }
   for(const id of dirty)if(!pendingQueries.has(id))loadQuota(id)
   const interval=runs.some(r=>r.status==='running')?30000:60000
   for(const id of Object.keys(nextQuota))if(Date.now()-nextQuota[id]>interval&&!pendingQueries.has(id)){loadQuota(id);break}

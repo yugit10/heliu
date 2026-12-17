@@ -46,6 +46,17 @@ class Engineering(unittest.TestCase):
             report("已接收输入")
         return self.next(role["provider"])
 
+    def test_dispatch_strategy_and_stale_preview(self):
+        options=dict(self.obj,chain=["agy"],followStrategy=True)
+        prev=self.post("preview",**options)
+        self.assertEqual(prev["policy"]["decision"]["primary"],"codex")
+        self.c.post("/api/dispatch",json={"strategy":"split"})
+        self.post("start",bad=True,digest=prev["digest"],**options)
+        self.assertFalse(self.calls)
+        self.start(**options)
+        self.assertEqual(self.wait()["dev"]["active"],"agy")
+        self.assertEqual([k for k,_ in self.calls],["agy"])
+
     def post(self,action,bad=False,**obj):
         r=self.c.post("/api/code/"+action,json=obj)
         self.assertEqual(r.status_code,400 if bad else 200,(action,r.json))

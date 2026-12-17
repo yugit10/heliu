@@ -29,6 +29,9 @@ def learn(path,project,p):
                 row[a["status"]]+=1
                 row["seconds"]+=max(0,a["ended"]-a["time"])
                 if a["status"]=="done":
+                    if key=="final" and a.get("time")==s.get("started") and r.get("firstReview") in ("pass","rework"):
+                        row["reviewed"]+=1
+                        row["firstPass"]+=int(r["firstReview"]=="pass")
                     if s.get("rating"):
                         row["stars"]+=s["rating"]
                         row["rated"]+=1
@@ -42,9 +45,11 @@ def learn(path,project,p):
         if n<5:continue
         rating=r["stars"]/r["rated"] if r["rated"]>=3 else None
         quality=(rating-3)*5 if rating else 0
+        first=r["firstPass"]/r["reviewed"] if r["reviewed"]>=3 else None
+        if first is not None:quality+=(first-.5)*8
         loss=18*r["failed"]/n+min(4,r["changes"]*4/n)+min(3,r["seconds"]/n/60)
         cost=r["cost"]/r["priced"] if r["priced"] else None
         if cost:loss+=min(3,3*cost/max(.01,p["taskCny"]))
-        evidence.setdefault(kind,{})[name]=dict(samples=n,rating=rating,success=r["done"]/n,
+        evidence.setdefault(kind,{})[name]=dict(samples=n,rating=rating,success=r["done"]/n,firstPass=first,
             seconds=r["seconds"]/n,changes=r["changes"],cost=cost,score=max(-14,min(10,round(quality-loss))))
     p["history"]=evidence
