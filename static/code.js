@@ -126,14 +126,28 @@ function codeOptions(state){
   const bar=el('div','row wrap engineBar')
   const ids=['codex','agy','deepseek']
   const primary=codeChoice(state.primary,ids,'执行模型')
-  primary.onchange=()=>{state.primary=primary.value;state.backup='';state.total=Math.max(1,Math.min(4,config.settings.limits[state.primary]));codeOptions(state)}
-  const backup=choices([['','单模型持续执行'],...ids.filter(k=>k!==state.primary).map(k=>[k,'额度不足转 '+shortModel(k)])],state.backup,'自动交接')
+  const parallel=state.backup==='parallel'
+  primary.onchange=()=>{
+    if(state.partner===primary.value)state.partner=state.primary
+    state.primary=primary.value
+    if(!parallel)state.backup=''
+    state.total=Math.max(1,Math.min(4,config.settings.limits[state.primary]));codeOptions(state)
+  }
+  const backup=choices([['','单模型持续执行'],['parallel','并行分工'],...ids.filter(k=>k!==state.primary).map(k=>[k,'额度不足转 '+shortModel(k)])],state.backup,'协作模式')
   backup.onchange=()=>{state.backup=backup.value;codeOptions(state)}
+  if(parallel){
+    bar.append(backup,el('small','hint','每个模型各调用 1 次 · 不自动重试'))
+    root.append(bar)
+    parallelOptions(state,root,ids,primary)
+    validationOptions(state,root)
+    $('#planSummary').textContent='全部交付后合并验证，确认差异后写入'
+    return
+  }
   const ceiling=Math.max(1,Math.min(8,config.settings.total,config.settings.limits[state.primary]+(config.settings.limits[state.backup]||0)))
   state.total=Math.min(ceiling,state.total)
   const count=choices(Array.from({length:ceiling},(_,i)=>[String(i+1),'最多 '+(i+1)+' 次']),String(state.total),'工程调用上限')
   count.onchange=()=>state.total=Number(count.value)
-  bar.append(primary,profileInput(state.primary,state.profiles),backup,count,rowCheck('每轮暂停',state.staged,v=>state.staged=v))
+  bar.append(backup,primary,profileInput(state.primary,state.profiles),count,rowCheck('每轮暂停',state.staged,v=>state.staged=v))
   root.append(bar)
   if(state.backup){
     const backupBar=profileInput(state.backup,state.profiles,'替补')
@@ -141,6 +155,43 @@ function codeOptions(state){
   }
   validationOptions(state,root)
   $('#planSummary').textContent='先在独立 Git 快照中修改，查看差异后写入'
+}
+function parallelOptions(state,root,ids,primary){
+  const others=ids.filter(k=>k!==state.primary)
+  if(!others.includes(state.partner))state.partner=others[0]
+  const partner=codeChoice(state.partner,others,'协作模型')
+  partner.onchange=()=>{state.partner=partner.value;codeOptions(state)}
+  const third=others.find(k=>k!==state.partner)
+  const team=[state.primary,state.partner,...(state.third?[third]:[])]
+  state.team=team
+  state.notes??={}
+  state.owners??=new Map()
+  const block=el('section','workGroups')
+  for(const [i,k] of team.entries()){
+    const row=el('div','row wrap engineBar'),note=el('input')
+    note.placeholder='分工说明（可选）';note.maxLength=400;note.value=state.notes[k]||''
+    note.setAttribute('aria-label',shortModel(k)+' 分工说明')
+    note.oninput=()=>state.notes[k]=note.value
+    row.append([primary,partner,el('b','',shortModel(k))][i],profileInput(k,state.profiles),note)
+    block.append(row)
+  }
+  const actions=el('div','row wrap')
+  actions.append(rowCheck('加入 '+shortModel(third)+(third==='deepseek'?'（按量付费）':''),!!state.third,v=>{
+    state.third=v;codeOptions(state)
+  }),el('div','spacer'),localButton('均分文件',()=>{state.owners.clear();codeOptions(state)},'quiet'))
+  block.append(actions)
+  const writable=[...state.files].filter(([,w])=>w).map(([n])=>n)
+  const count=k=>writable.filter(n=>state.owners.get(n)===k).length
+  for(const n of writable){
+    if(!team.includes(state.owners.get(n)))state.owners.set(n,team.reduce((a,b)=>count(a)<=count(b)?a:b))
+    const row=el('div','row fileSummary engineBar')
+    const owner=choices(team.map(k=>[k,shortModel(k)]),state.owners.get(n),'负责 '+n)
+    owner.onchange=()=>{state.owners.set(n,owner.value);codeOptions(state)}
+    row.append(el('span','',n),el('div','spacer'),owner);block.append(row)
+  }
+  const missing=team.filter(k=>!count(k))
+  block.append(el('small','hint',missing.length?'请为 '+missing.map(shortModel).join('、')+' 各分配至少一份可写文件':'共享所选文件内容，每份文件仅由指定模型修改。请一并选入测试和依赖文件。'))
+  root.append(block)
 }
 function editBackground(state){
     modal('本次共享的项目背景')
@@ -203,19 +254,36 @@ async function previewCode(){
   if(!obj.goal.trim())return notify('请填写工程目标')
   if(!s.loaded)return notify('请等待目录加载完成')
   if(!obj.paths.length)return filePicker(s)
+  if(s.backup==='parallel'){
+    const jobs=s.team.map(provider=>({provider,paths:obj.write.filter(n=>s.owners.get(n)===provider),note:s.notes[provider]||''}))
+    if(jobs.some(job=>!job.paths.length))return notify('每个模型至少需要一份可写文件，可点击「均分文件」')
+    if(!obj.verify)return notify('请选择合并后的验证命令')
+    Object.assign(obj,{parallel:jobs,chain:s.team,total:jobs.length,explore:false,repair:false,staged:false})
+  }
   const data=await api('code/preview',obj)
   if(scopeId()!==project)return
   modal('确认工程任务');dialog.classList.add('wide')
-  panel.append(el('h3','',obj.chain.map(k=>profileName(k,obj.profiles)).join(' → ')+' · 最多 '+obj.total+' 次调用'),
-    el('p','hint','所有选中文件、项目背景和后续修改都可发送给以上渠道。额度不足时按顺序接续，失败也计入上限。只在你确认差异后写回原目录。'))
+  panel.append(el('h3','',obj.chain.map(k=>profileName(k,obj.profiles)).join(obj.parallel?' + ':' → ')+' · 最多 '+obj.total+' 次调用'),
+    el('p','hint',obj.parallel?'各组共享所选文件与项目背景，各提交一次。任一组失败则不合并。统一验证通过并确认差异后才能写入原目录。':'所有选中文件、项目背景和后续修改都可发送给以上渠道。额度不足时按顺序接续，失败也计入上限。只在你确认差异后写回原目录。'))
   if(obj.chain.includes('deepseek'))panel.append(el('p','thread-note','DeepSeek 按量付费 · 本次 ¥'+data.policy.taskCny+' / 每日 ¥'+data.policy.dayCny))
   if(obj.recall)panel.append(detailsText('本次引用的长期记忆',data.recall||'暂无可引用的记忆'))
   if(obj.explore)panel.append(el('p','thread-note','授权模型查看以下 '+data.paths.length+' 份文件的路径及内容，首轮只发送选中片段与目录。另跳过 '+data.skipped+' 份。请核对敏感信息。'),
     detailsText('核对完整授权范围',data.paths.join('\n')))
-  if(obj.verify)panel.append(el('p','thread-note','授权隔离运行 '+verifyCommands[obj.verify]+'。交付时自动执行，模型中途最多请求两次。'+
-    (obj.repair?'交付验证失败会将末尾最多 1,200 字日志发给授权渠道，使用剩余预算修复一次。':'仅退出状态回传模型。')))
-  for(const f of data.parts)panel.append(el('p','fileSummary',(obj.write.includes(f.name)?'可写　':'只读　')+f.name+' · '+f.sent+' / '+f.original+' 字'))
-  panel.append(detailsText('查看首轮完整输入',data.prompt),localButton('确认并执行',async()=>{
+  if(obj.parallel){
+    panel.append(el('p','thread-note','合并后隔离运行一次 '+verifyCommands[obj.verify]+'。只对可信代码启用，验证日志留在本机。'))
+    for(const job of data.parallel){
+      panel.append(el('h3','',shortModel(job.provider)+' · '+job.paths.join('、')))
+      if(job.note)panel.append(el('p','hint',job.note))
+      const parts=job.parts.map(f=>(job.paths.includes(f.name)?'可写　':'只读　')+f.name+' · '+f.sent+' / '+f.original+' 字')
+      panel.append(detailsText('查看完整输入 · '+parts.length+' 份文件',parts.join('\n')+'\n\n'+job.prompt))
+    }
+  }else{
+    if(obj.verify)panel.append(el('p','thread-note','授权隔离运行 '+verifyCommands[obj.verify]+'。交付时自动执行，模型中途最多请求两次。'+
+      (obj.repair?'交付验证失败会将末尾最多 1,200 字日志发给授权渠道，使用剩余预算修复一次。':'仅退出状态回传模型。')))
+    for(const f of data.parts)panel.append(el('p','fileSummary',(obj.write.includes(f.name)?'可写　':'只读　')+f.name+' · '+f.sent+' / '+f.original+' 字'))
+    panel.append(detailsText('查看首轮完整输入',data.prompt))
+  }
+  panel.append(localButton('确认并执行',async()=>{
     const r=await api('code/start',{...obj,digest:data.digest})
     if(space?.id===project)Object.assign(space,{profiles:r.profiles,primary:r.dev.active})
     if(scopeId()===project){$('#goal').value='';$('#accept').value='';await flushDraft();codeState.delete(project);navigate(r)}
@@ -225,29 +293,42 @@ async function previewCode(){
 function showSession(r,view){
   const d=r.dev,route=r.routing,active=r.status==='running',draft=d.state==='draft'
   const bar=el('div','row wrap')
-  bar.append(badge(draft&&r.status==='done'?'review':r.status),el('b','',shortModel(d.active)),el('span','stateName',codeLabels[d.state]),
+  bar.append(badge(draft&&r.status==='done'?'review':r.status),el('b','',d.parallel?'并行分工':shortModel(d.active)),el('span','stateName',codeLabels[d.state]),
     el('small','hint',route.attempts.length+' / '+route.total+' 次调用'),el('div','spacer'))
   if(active){
     if(r.pauseAfter)bar.append(el('small','hint','将在本轮后暂停'))
-    else bar.append(localButton('本轮后暂停',()=>codeAction(r,'pause')))
+    else if(!d.parallel)bar.append(localButton('本轮后暂停',()=>codeAction(r,'pause')))
     bar.append(localButton('停止',()=>codeAction(r,'stop')))
   }else if(draft){
-    if(route.attempts.length<route.total)bar.append(localButton('继续或换模型',()=>continueCode(r),'primary resumeCode'))
+    if(!d.parallel&&route.attempts.length<route.total)bar.append(localButton('继续或换模型',()=>continueCode(r),'primary resumeCode'))
     bar.append(localButton('结束且不写入',()=>{
       if(confirm('结束此任务，保留隔离记录，不更改原目录？'))return codeAction(r,'discard')
     },'quiet'))
   }
   if(d.changed.length)bar.append(localButton('查看差异 · '+d.changed.length,()=>showDiff(r),'outline showDiff'))
-  if(!active&&['draft','applied'].includes(d.state))bar.append(localButton('隔离终端',()=>runTerminal(r),'outline terminal'))
+  if(!active&&(!d.parallel||d.changed.length)&&['draft','applied'].includes(d.state))bar.append(localButton('隔离终端',()=>runTerminal(r),'outline terminal'))
   if(!active&&d.summary)bar.append(localButton('提取到记忆',()=>bookEditor(space,null,r),'quiet'))
   if(!active&&!['draft','applying','undoing'].includes(d.state))bar.append(localButton('下一项任务',()=>{normalProjects.delete(space.id);navigate(null)},'primary'))
   view.append(bar,el('h2','devTitle',r.goal))
   if(r.criteria)view.append(el('p','hint','验收条件 · '+r.criteria))
+  if(d.parallel){
+    const grid=el('div','teamProgress')
+    for(const [i,job] of d.parallel.entries()){
+      const key='turn'+(i+1),step=r.steps[key],card=el('section','codeNotice'),row=el('div','row wrap')
+      row.append(badge(step?.status||(active?'pending':'stopped')),el('b','',shortModel(job.provider)))
+      card.append(row,el('p','hint',profileName(job.provider,r.profiles)),el('div','fileSummary',job.paths.join('、')))
+      if(job.note)card.append(el('p','hint',job.note))
+      if(step?.commit)card.append(localButton('查看分组差异',()=>showDiff(r,key),'quiet'))
+      if(step?.error)card.append(el('p','thread-note',step.error))
+      grid.append(card)
+    }
+    view.append(grid)
+  }
   if(r.checkpoint)view.append(el('p','thread-note',r.checkpoint))
   if(d.summary)view.append(el('h3','','执行摘要'),markdown(d.summary))
   if(d.next)view.append(el('p','hint','下一步 · '+d.next))
   const files=el('section','codeNotice')
-  files.append(el('b','','共享文件与本机检查'),el('p','hint','型号设置 · '+profileName(d.active,r.profiles)))
+  files.append(el('b','','共享文件与本机检查'),el('p','hint',d.parallel?'统一验证 · '+verifyCommands[d.verify]:'型号设置 · '+profileName(d.active,r.profiles)))
   const latest=d.runs?.filter(t=>t.head===d.head).at(-1)
   files.append(el('p',latest?.status==='命令成功'?'ok':'hint',latest?latest.status+' · '+latest.command:'此版本尚未运行验证命令，以下仅为静态检查。'))
   if(latest)files.append(detailsText('查看验证输出',latest.output||'无文本输出'))
@@ -260,7 +341,7 @@ function showSession(r,view){
     files.append(line)
   }
   view.append(files,el('h3','','进度与交接'))
-  if(!d.events.length)view.append(el('p','hint','正在检查模型可用性与额度…'))
+  if(!d.events.length&&active)view.append(el('p','hint',route.attempts.length?'正在等待模型返回…':'正在检查模型可用性与额度…'))
   for(const e of d.events){
     const row=el('div','devEvent')
     row.append(el('small','',new Date(e.time*1000).toLocaleTimeString()),el('b','',shortModel(e.provider)),el('span','',e.note))
@@ -301,7 +382,7 @@ function codeStep(key){
   modal(s.title+' · '+shortModel(s.provider||r.dev.active));dialog.classList.add('wide')
   panel.append(badge(s.status),el('p','',s.output||s.error||'处理中'))
   if(s.provider)panel.append(el('p','hint','本轮设置 · '+profileName(s.provider,{[s.provider]:s.profile})))
-  if(s.commit)panel.append(localButton('查看此轮累计差异',()=>showDiff(r,key)))
+  if(s.commit)panel.append(localButton(r.dev.parallel?'查看分组差异':'查看此轮累计差异',()=>showDiff(r,key)))
   if(s.inputCopy)panel.append(detailsText('本轮完整输入',s.inputCopy))
 }
 async function codeAction(r,action,data={}){
@@ -343,16 +424,20 @@ function continueCode(r){
 async function showDiff(r,key){
   const data=await api('code/'+r.id+'/diff',{key})
   if(current?.id!==r.id)return
-  modal(key?'此轮累计差异':'核对工程差异');dialog.classList.add('wide')
+  modal(key?(r.dev.parallel?'分组差异 · '+shortModel(r.steps[key].provider):'此轮累计差异'):'核对工程差异');dialog.classList.add('wide')
   const d=r.dev,undo=['applied','undoing'].includes(d.state)
   panel.append(el('p','hint','起点 '+d.base.slice(0,8)+' → '+data.head.slice(0,8)+' · 绿色为新增，红色为移除。'))
   if(!key&&r.status!=='running'&&['draft','applied','applying','undoing'].includes(d.state)){
+    if(d.parallel&&d.state==='draft'&&d.verifiedHead!==d.head){
+      panel.append(el('p','thread-note','指定验证未通过，暂不能写入。可在隔离终端重新执行 '+verifyCommands[d.verify]))
+    }else{
     const action=undo?'undo':'apply'
     const label=undo?'回滚本次写入':'应用到原目录'
     panel.append(el('p','hint',space.root+' · '+d.changed.join('、')),localButton(label,async()=>{
       if(!confirm(label+'？将检查每个文件是否被外部修改。'+(undo?'本次新建且内容未变的文件会一并移除。':'不会自动提交或推送。')))return
       await codeAction(r,action,{confirm:true})
     },'primary writeCode'))
+    }
   }
   const pre=el('pre','codePreview patchView')
   for(const line of data.diff.split('\n')){

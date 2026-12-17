@@ -238,7 +238,7 @@ function settingsPage(id){
     if(key===id)link.setAttribute('aria-current','page')
     nav.append(link)
   }
-  nav.append(el('small','','合流　v2.1.0'))
+  nav.append(el('small','','合流　v2.2.0'))
   panel.append(el('h2','subtitle',pages[id][0]))
 }
 function privacy(){
@@ -302,12 +302,17 @@ function teamForm(focus){
 }
 function models(){
   settingsPage('models')
-  panel.append(localButton('型号与思考强度',editProfiles))
+  panel.append(catalogPanel(localButton('型号与思考强度',editProfiles)))
   panel.append(el('p','hint','只使用自动渠道。CLI 按本机登录调用，DeepSeek 使用独立的官方密钥。'))
   for(const [key,p] of Object.entries(config.providers)){
     const line=el('div','row')
     line.append(el('b','',p.name),el('span','badge '+(p.ready?'done':'pending'),key==='deepseek'?(p.ready?'已配置':'待配置'):p.ready?'已检测到':'未检测到'))
-    panel.append(line,el('p','hint',p.note))
+    const note=el('p','hint',p.note)
+    if(['agy','claude'].includes(key)){
+      line.dataset.providerStatus=key
+      note.dataset.providerModel=key
+    }
+    panel.append(line,note)
     if(key==='deepseek'){
       const bar=el('div','row'),input=el('input')
       input.id='secret';input.type='password';input.autocomplete='off';input.placeholder='粘贴 DeepSeek 官方 API 密钥'
@@ -319,15 +324,13 @@ function models(){
       panel.append(bar,remember)
     }
   }
-  const g=config.google
-  if(g.checked)panel.append(el('p','hint','模型列表更新于 '+new Date(g.checked*1000).toLocaleString()))
   const options=el('div','row')
-  options.append(button('刷新反重力模型','google','redo','outline'),button('三家联调','trial','check','outline'))
+  options.append(button('三家联调','trial','check','outline'),el('small','hint','联调会实际调用模型'))
   panel.append(options)
 }
 function help(){
   settingsPage('help')
-  panel.append(markdown('## 1　连接模型\nCodex 与反重力沿用本机登录。在「模型与密钥」保存 DeepSeek 官方 API 密钥，可选 Windows 本机加密。反重力可用模型以 CLI 刷新结果为准。\n## 2　设置分工\n通用任务默认由 Codex 规划并汇总，DeepSeek 做分析，Gemini 写方案，执行双方互审。自动模式按关键词识别开发与写作，也可直接指定策略。重要审阅只有在检测到 Claude、上限为 1 且勾选时才启用。\n## 3　控制用量\n每次发起任务前可预览分工。额度以合流发起的步骤次数计算，实际计费按服务商规则。失败、替补、停止后重新发起都计入上限，继续同一个任务不会重置额度。\n## 4　跟踪结果\n展开 Agent 活动查看每次调用。任务完成后点击步骤，可给原稿评分、追问或重跑单步并比较版本。每次追加都需确认，占用原任务次数。异常时自动避开失败渠道，预算不足时停止。已完成的任务可导出 Markdown。\n## 5　本地工程\n点击「打开文件夹」，选择可共享的文本，按需勾选可写文件。预览后由一个模型连续工作，可授权额度不足时自动交接。暂停后可核对下一轮完整输入。修改保存在本地 Git 快照，查看差异并确认后才写入。可从「从 Codex 导入」选择本机会话，核对长期记忆后保存。勾选「引用项目记忆」会在任务预览中列出摘录。选择「按需探索工程」可授权额外的只读文件。\n## 6　型号与验证\n在工程输入框下方选择型号与思考强度。F2 → 模型与密钥可保存偏好。选择验证预设，或在暂停后打开隔离终端运行 Python 和 Node 命令。只对可信代码启用验证。日志默认留在本机。\n## 数据范围\n工程模式会将所选文件全文或节选和进度发送给授权渠道。目标、角色分工和相应上游成果会发送到所选和替补服务商。任务保存在本机，CLI 也可能保留历史。请不要将密钥或敏感资料写在任务里。'))
+  panel.append(markdown('## 1　连接模型\nCodex 与反重力沿用本机登录。在「模型与密钥」保存 DeepSeek 官方 API 密钥，可选 Windows 本机加密。点击「刷新模型」读取反重力 CLI 和 Codex 本机型号列表。\n## 2　设置分工\n通用任务默认由 Codex 规划并汇总，DeepSeek 做分析，Gemini 写方案，执行双方互审。自动模式按关键词识别开发与写作，也可直接指定策略。重要审阅只有在检测到 Claude、上限为 1 且勾选时才启用。\n## 3　控制用量\n每次发起任务前可预览分工。额度以合流发起的步骤次数计算，实际计费按服务商规则。失败、替补、停止后重新发起都计入上限，继续同一个任务不会重置额度。\n## 4　跟踪结果\n展开 Agent 活动查看每次调用。任务完成后点击步骤，可给原稿评分、追问或重跑单步并比较版本。每次追加都需确认，占用原任务次数。异常时自动避开失败渠道，预算不足时停止。已完成的任务可导出 Markdown。\n## 5　本地工程\n点击「打开文件夹」，选择可共享的文本，按需勾选可写文件。切换到「并行分工」可把不同文件交给 2–3 个模型，每个模型提交一次。请选入测试和依赖文件，核对分工和验证命令。所有组完成后统一验证，验证通过才能写入。单模型模式下，预览后由一个模型连续工作，可授权额度不足时自动交接。暂停后可核对下一轮完整输入。修改保存在本地 Git 快照，查看差异并确认后才写入。可从「从 Codex 导入」选择本机会话，核对长期记忆后保存。勾选「引用项目记忆」会在任务预览中列出摘录。选择「按需探索工程」可授权额外的只读文件。\n## 6　型号与验证\n在工程输入框下方选择型号与思考强度。F2 → 模型与密钥可保存偏好。选择验证预设，或在暂停后打开隔离终端运行 Python 和 Node 命令。只对可信代码启用验证。日志默认留在本机。\n## 数据范围\n工程模式会将所选文件全文或节选和进度发送给授权渠道。目标、角色分工和相应上游成果会发送到所选和替补服务商。任务保存在本机，CLI 也可能保留历史。请不要将密钥或敏感资料写在任务里。'))
 }
 let spent=0
 const finance={low:'降频线（%）',reserve:'保留线（%）',taskCny:'DeepSeek 每项预算（元）',dayCny:'DeepSeek 每日预算（元）'}
@@ -525,12 +528,6 @@ async function act(b){
       if(space)space.settings=config.settings;else globalSettings=config.settings
       dialog.close();await syncPlan();notify('分工策略已保存');break
     }
-    case 'google':{
-      b.textContent='正在检测…'
-      try{Object.assign(config,await api('google',{}));models();loadQuota('agy');await syncPlan()}
-      finally{b.textContent='刷新反重力模型和额度'}
-      break
-    }
     case 'team':teamForm();break
     case 'inbox':{
       modal('待处理')
@@ -597,6 +594,62 @@ async function refresh(){
   if($('#events')&&current?.routing&&current.status==='running')fillEvents($('#events'),current)
   $('#connection').classList.remove('offline');$('#connection').textContent='服务在线'
 }
+let modelRefresh=null,nextModelCheck=0,catalogDiff=null
+function catalogPanel(other){
+  const box=el('section','catalogBox'),row=el('div','row wrap'),info=el('div','catalogInfo')
+  info.setAttribute('aria-live','polite')
+  const refresh=localButton('刷新模型',()=>syncCatalog(true),'outline catalogRefresh')
+  refresh.prepend(icon('redo'))
+  row.append(refresh)
+  if(other)row.append(other)
+  box.append(row,info,el('small','hint','每 30 分钟检查反重力和 Codex 本机列表 · 不发起生成 · DeepSeek 按内置配置提供'))
+  paintCatalog(box)
+  return box
+}
+function paintCatalog(box){
+  if(!box)return
+  const info=box.querySelector('.catalogInfo'),refresh=box.querySelector('.catalogRefresh')
+  refresh.disabled=!!modelRefresh
+  refresh.lastChild.textContent=modelRefresh?'正在刷新…':'刷新模型'
+  const g=config.google
+  info.replaceChildren(el('p','hint',g.checked?'反重力 · '+g.ids.length+' 个型号及档位 · 上次成功 '+new Date(g.checked*1000).toLocaleString():'反重力暂无成功记录'))
+  if(config.modelError)info.append(el('p','error',config.modelError))
+  if(catalogDiff){
+    const {added,removed}=catalogDiff
+    if(added.length+removed.length)info.append(detailsText('新增 '+added.length+' 项 · 移除 '+removed.length+' 项',
+      [...added.map(x=>'+ '+prettyModel(x)),...removed.map(x=>'− '+prettyModel(x))].join('\n')))
+    else if(!config.modelError)info.append(el('small','hint','检查完成，型号列表无变化'))
+  }
+}
+async function syncCatalog(manual=false){
+  if(modelRefresh)return modelRefresh
+  if(!manual&&(!config.autoModels||Date.now()<nextModelCheck))return
+  modelRefresh=(async()=>{
+    const all=()=>new Set(Object.values(config.models).flatMap(x=>Object.keys(x)))
+    const before=all()
+    try{
+      Object.assign(config,await api('google',{}))
+    }catch{config.modelError='型号刷新失败，保留当前列表'}
+    nextModelCheck=Date.now()+(config.modelError?5:30)*60000
+    const after=all()
+    catalogDiff={added:[...after].filter(x=>!before.has(x)),removed:[...before].filter(x=>!after.has(x))}
+    const changed=catalogDiff.added.length+catalogDiff.removed.length>0
+    if(changed){
+      if(!current&&isCode())codeOptions(stateForCode())
+      await syncPlan()
+    }
+    for(const row of panel.querySelectorAll('[data-provider-status]')){
+      const id=row.dataset.providerStatus,p=config.providers[id]
+      row.querySelector('.badge').replaceWith(el('span','badge '+(p.ready?'done':'pending'),p.ready?'已检测到':'未检测到'))
+      panel.querySelector('[data-provider-model="'+id+'"]').textContent=p.note
+    }
+    panel.querySelector('.profileFields')?.dispatchEvent(new Event('catalogUpdated'))
+    if(dialog.open&&panel.querySelector('[data-quota-detail="claude"]'))renderQuotaDetail('claude')
+    if(manual||changed)notify(config.modelError||(changed?'可选型号已更新，已保留你的选择':'已检查型号，列表无变化'))
+  })()
+  paintCatalog(panel.querySelector('.catalogBox'))
+  try{await modelRefresh}finally{modelRefresh=null;paintCatalog(panel.querySelector('.catalogBox'))}
+}
 const quotas={}, qVersion={},pendingQueries=new Set()
 let nextQuota={deepseek:0,codex:0,agy:0}
 async function updateQuotas(){
@@ -643,7 +696,7 @@ async function refreshQuotas(){
   const b=$('#refreshQuota')
   if(b.disabled)return
   b.disabled=true
-  try{await Promise.all(['deepseek','codex','agy'].map(loadQuota))}
+  try{await Promise.all([...['deepseek','codex','agy'].map(loadQuota),syncCatalog(true)])}
   finally{b.disabled=false}
 }
 function quotaDetail(id){
@@ -706,6 +759,9 @@ async function init(){
   dialog.onclick=e=>{if(e.target===dialog)dialog.close()}
   render()
   await refresh()
+  nextModelCheck=(config.google?.checked||0)*1000+30*60000
+  syncCatalog()
+  setInterval(()=>syncCatalog(),60000)
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)updateQuotas()})
   setInterval(()=>{if(!busy)refresh().catch(()=>{$('#connection').classList.add('offline');$('#connection').textContent='连接中断'})},2000)
 }

@@ -121,7 +121,15 @@ def google_info():
         return {}
 
 
+_models_lock=threading.Lock()
+
+
 def refresh_google():
+    with _models_lock:
+        return _refresh_google()
+
+
+def _refresh_google():
     exe = agy_path()
     if not exe:
         raise ValueError("未安装反重力 CLI")
@@ -131,25 +139,21 @@ def refresh_google():
             env=cli_env(), cwd=DATA).stdout
     try:
         listing = query("models")
-        ids = re.findall(r"^(?:gemini|claude)-[\w.-]+(?=\s)", listing, re.M)
+        ids=list(dict.fromkeys(re.findall(r"^[ \t]*((?:gemini|claude)-[a-zA-Z0-9_.-]+)(?=\s|$)",listing,re.M)))
         if not ids:
             raise ValueError
     except (OSError, ValueError, subprocess.SubprocessError):
         raise ValueError("未能获取模型列表，请检查反重力 CLI 登录和网络。") from None
-    info = dict(ids=ids, checked=time.time(), weekly={})
+    info = dict(ids=ids, checked=time.time())
+    # Quota polling is separate. A transient error must not erase the last valid catalog.
+    tmp=None
     try:
-        message = json.loads(query("usage", "--json"))["response"]
-        for line in message.splitlines():
-            if "Weekly Limit Remaining" not in line:
-                continue
-            number = re.search(r"(\d+(?:\.\d+)?)%", line)
-            if number:
-                for name in ("gemini", "claude"):
-                    if name in line.lower():
-                        info["weekly"][name] = float(number[1])
-    except (OSError, ValueError, KeyError, AttributeError, subprocess.SubprocessError):
-        pass
-    (DATA / "google.json").write_text(json.dumps(info), encoding="utf-8")
+        with tempfile.NamedTemporaryFile(mode="w",dir=DATA,delete=False,encoding="utf8") as f:
+            tmp=Path(f.name)
+            json.dump(info,f)
+        tmp.replace(DATA/"google.json")
+    finally:
+        if tmp:tmp.unlink(missing_ok=True)
     return info
 
 
@@ -209,7 +213,9 @@ def catalog():
     ids = info.get("ids", [])
     gemini = next((x for x in ids if x.startswith("gemini-") and x.endswith("-medium")),
                   next((x for x in ids if x.startswith("gemini-")), None))
-    claude = next((x for x in ids if x.startswith("claude-")), None)
+    if "gemini-4-hydrogen-medium" in ids:gemini="gemini-4-hydrogen-medium"
+    claude = next((x for x in ids if x.startswith("claude-") and x.endswith("-medium")),
+                  next((x for x in ids if x.startswith("claude-")), None))
     location = "已用 Windows 加密保存" if _saved else "当前会话" if _key else "环境变量" if os.getenv("DEEPSEEK_API_KEY") else "尚未配置"
     return {
         "codex": dict(name="Codex", ready=bool(shutil.which("codex")),

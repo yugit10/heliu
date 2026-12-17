@@ -272,6 +272,12 @@ class Engine:
 
     def _stop(self, run, message):
         now = time.time()
+        if run.get("dev",{}).get("parallel"):
+            message="并行任务已中断，不会自动重试"
+            run["checkpoint"]=message
+            d=run["dev"]
+            d["next"]="可在隔离终端重跑指定验证" if d["changed"] else "查看各组已保存的差异，结束后可重新分工"
+            d["version"]+=1
         if run.get("side"):
             run["steps"][run.pop("side")]["extras"][-1].update(status="stopped",error=message,ended=now)
             run["routing"]["attempts"][-1].update(status="stopped",ended=now)

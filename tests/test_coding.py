@@ -65,6 +65,96 @@ class Engineering(unittest.TestCase):
     def act(self,r,action,bad=False,**data):
         return self.post(r["id"]+"/"+action,bad,head=r["dev"]["head"],confirm=True,**data)
 
+    def split_task(self):
+        (self.root/"helper.py").write_text("v = 1")
+        return dict(self.obj,paths=["main.py","helper.py","notes.txt"],write=["main.py","helper.py"],
+            total=2,verify="unit",parallel=[dict(provider="codex",paths=["main.py"],note="调整入口"),
+                                          dict(provider="agy",paths=["helper.py"])])
+
+    def test_parallel_is_concurrent_and_merges_once(self):
+        obj=self.split_task()
+        preview=self.post("preview",**obj)
+        barrier=threading.Barrier(2,timeout=4)
+        def work(k):
+            barrier.wait()
+            return reply() if k=="codex" else reply(new="3",name="helper.py")
+        self.next=work
+        with patch("isolated.run",side_effect=lambda files,cmd:dict(command=cmd,status="命令成功")) as run:
+            self.start(**obj)
+            r=self.wait()
+        self.assertEqual(r["status"],"done",r.get("checkpoint"))
+        self.assertEqual(dict(self.calls),{job["provider"]:job["prompt"] for job in preview["parallel"]})
+        self.assertIn("调整入口",dict(self.calls)["codex"])
+        self.assertNotIn("调整入口",dict(self.calls)["agy"])
+        self.assertTrue(all("readonly" in msg and "v = 2" not in msg for _,msg in self.calls))
+        self.assertEqual(len(self.calls),2)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0],{"main.py":self.original.replace(b"1",b"2"),"helper.py":b"v = 3","notes.txt":b"readonly"})
+        self.assertNotIn("helper.py",self.act(r,"diff",key="turn1")["diff"])
+        self.assertEqual(self.file.read_bytes(),self.original)
+        self.act(r,"apply")
+        self.assertEqual((self.root/"helper.py").read_text(),"v = 3")
+        self.act(r,"undo")
+        self.assertEqual(self.file.read_bytes(),self.original)
+        self.assertEqual((self.root/"helper.py").read_text(),"v = 1")
+
+    def test_parallel_bounds_and_partial_result(self):
+        obj=self.split_task()
+        for change in (dict(total=3),dict(verify=""),dict(repair=True),dict(explore=True),dict(write=obj["paths"]),
+                       dict(parallel=[obj["parallel"][0],dict(provider="agy",paths=["main.py"])])):
+            self.post("preview",True,**{**obj,**change})
+        with patch("isolated.run") as run:
+            self.start(**obj)  # Both try to write main.py.
+            r=self.wait()
+        self.assertIn("超出可写",r["steps"]["turn2"]["error"])
+        self.assertIn("v = 2",self.act(r,"diff",key="turn1")["diff"])
+        self.assertEqual(r["dev"]["head"],r["dev"]["base"])
+        self.assertEqual(len(self.calls),2)
+        run.assert_not_called()
+        self.act(r,"apply",True)
+        self.act(r,"continue",True,provider="codex")
+        self.assertEqual(self.file.read_bytes(),self.original)
+
+    def test_parallel_three_sides_failed_validation(self):
+        obj=self.split_task()
+        obj.update(total=3,new=["other.py"])
+        obj["chain"].append("deepseek")
+        obj["parallel"].append(dict(provider="deepseek",paths=["other.py"]))
+        obj["paths"].append("other.py")
+        obj["write"].append("other.py")
+        def work(k):
+            if k=="deepseek":
+                return json.dumps(dict(done=True,summary="新增",edits=[dict(path="other.py",before="",after="x=42")]))
+            return reply(name="helper.py" if k=="agy" else "main.py")
+        self.next=work
+        with patch("isolated.run",side_effect=lambda files,cmd:dict(command=cmd,status="未发现测试")) as run:
+            self.start(**obj)
+            r=self.wait()
+        self.assertEqual(len(self.calls),3,r.get("checkpoint"))
+        run.assert_called_once()
+        self.assertEqual(r["status"],"stopped")
+        self.assertIn("x=42",self.act(r,"diff")["diff"])
+        self.act(r,"apply",True)
+        self.assertFalse((self.root/"other.py").exists())
+        with patch("isolated.run",side_effect=lambda files,cmd:dict(command=cmd,status="命令成功")):
+            self.act(r,"verify",command="python main.py")
+            self.act(r,"apply",True)
+            checked=self.act(r,"verify",command=run.call_args.args[1])
+        self.assertEqual(checked["status"],"done")
+        self.act(checked,"apply")
+        self.assertEqual((self.root/"other.py").read_text(),"x=42")
+        self.assertEqual(len(self.calls),3)
+
+    def test_parallel_preflight_skips_group(self):
+        options=dict(codex=dict(ready=True,remaining=85),agy=dict(ready=True,remaining=1))
+        with patch("quotas.Quotas.options",return_value=options):
+            self.start(**self.split_task())
+            r=self.wait()
+        self.assertEqual(r["status"],"stopped")
+        self.assertEqual(r["routing"]["attempts"],[])
+        self.assertEqual(self.calls,[])
+        self.act(r,"continue",True,provider="codex")
+
     def test_quota_handoff_and_git(self):
         tree.git(self.root,["init","-q"])
         tree.git(self.root,["add","main.py"])

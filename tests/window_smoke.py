@@ -8,6 +8,10 @@ import app, providers, quotas
 from unittest.mock import patch
 
 def mock_inference(role,prompt,stop):
+    if prompt.startswith("你是并行分工"):
+        edit=(dict(path="main.py",before="v = 1",after="v = 4") if role["provider"]=="codex" else
+              dict(path="test_main.py",before="main.v, 1",after="main.v, 4"))
+        return json.dumps(dict(summary="同步取值",done=True,edits=[edit]))
     if prompt.startswith("你是唯一的工程执行者"):
         if "v = 1" in prompt:
             return json.dumps(dict(summary="改为 2",next="复核结果",done=False,edits=[dict(path="main.py",before="v = 1",after="v = 2")]))
@@ -26,6 +30,8 @@ def run():
         from test_engineering import mock_index
         providers.model_options=lambda:dict(codex={"gpt-demo":["medium","high"]},
             agy={"gemini-demo-medium":[],"gemini-demo-high":[]},deepseek={},claude={})
+        providers.google_info=lambda:dict(ids=[],checked=0)
+        providers.refresh_google=providers.google_info
         providers.catalog=lambda:{k:dict(name="Claude" if k=="claude" else k,ready=k!="claude",note="offline") for k in ("codex","deepseek","agy","claude")}
         import time
         shared=[dict(label="每周",left=64,shared=True),dict(label="5 小时",left=23,shared=True)]
@@ -123,6 +129,32 @@ def run():
         assert '4.0' in page.inner_text('.stats')
         page.keyboard.press('Escape')
         page.click('[data-act=new]')
+        page.keyboard.press('F2')
+        expect(page.locator('.catalogRefresh')).to_have_text('刷新模型')
+        page.fill('#secret','offline-unsaved')
+        page.click('.catalogRefresh')
+        expect(page.locator('.catalogInfo')).to_contain_text('列表无变化')
+        expect(page.locator('#secret')).to_have_value('offline-unsaved')
+        page.fill('#secret','')
+        page.get_by_role('button',name='型号与思考强度',exact=True).click()
+        page.get_by_label('Codex 型号',exact=True).select_option('gpt-demo')
+        page.get_by_label('Codex 思考强度',exact=True).select_option('high')
+        prior=providers.catalog
+        def latest():
+            result=prior()
+            result["claude"].update(ready=True,model="claude-sonnet-5-5-medium")
+            return result
+        providers.catalog=latest
+        providers.model_options=lambda:dict(codex={"gpt-demo":["medium","high"]},
+            agy={"gemini-demo-medium":[],"gemini-demo-high":[],"gemini-4-neon-xhigh":[]},
+            deepseek={},claude={"claude-sonnet-5-5-medium":[],"claude-sonnet-5-5-high":[]})
+        page.click('.catalogRefresh')
+        expect(page.locator('.catalogInfo')).to_contain_text('新增 3 项')
+        expect(page.get_by_label('Codex 思考强度',exact=True)).to_have_value('high')
+        expect(page.get_by_label('Claude 型号',exact=True)).to_contain_text('Claude Sonnet 5.5')
+        page.get_by_label('Claude 思考强度',exact=True).select_option('claude-sonnet-5-5-high')
+        page.screenshot(path='.local/model-refresh-test.png')
+        page.keyboard.press('Escape')
         page.keyboard.press('F2')
         page.click('#settings-nav [data-act=limits]')
         page.wait_for_selector('#money-taskCny')
@@ -276,7 +308,7 @@ def run():
         page.click('.continueCode')
         page.wait_for_selector('#codeView .badge.done',timeout=15000)
         expect(page.locator('#codeView')).to_contain_text('复核完成')
-        expect(page.locator('#codeView')).to_contain_text('gemini-demo-high')
+        expect(page.locator('#codeView')).to_contain_text('Gemini Demo High')
         expect(page.locator('#codeView')).to_contain_text('命令成功')
         page.click('.terminal')
         page.get_by_label('隔离命令').fill('python main.py')
@@ -301,6 +333,41 @@ def run():
         page.keyboard.press('Escape')
         page.get_by_text('转到通用协作',exact=True).click()
         expect(page.locator('#size')).to_be_visible()
+        test=project/"test_main.py"
+        test.write_text("import main, unittest\nclass Check(unittest.TestCase):\n    def test_value(self): self.assertEqual(main.v, 1)\n")
+        page.get_by_text('返回工程',exact=True).click()
+        page.fill('#goal','将默认值改为 4，并同步更新测试')
+        page.click('.selectFiles')
+        for name in ('main.py','test_main.py'):
+            page.get_by_label('选择 '+name,exact=True).check()
+            page.locator('.fileRow').filter(has=page.get_by_text(name,exact=True)).get_by_text('可写',exact=True).click()
+        page.get_by_text('完成选择',exact=True).click()
+        page.get_by_label('协作模式',exact=True).select_option('parallel')
+        page.get_by_label('执行模型',exact=True).select_option('codex')
+        page.get_by_label('负责 main.py',exact=True).select_option('codex')
+        page.get_by_label('负责 test_main.py',exact=True).select_option('agy')
+        page.get_by_label('Codex 分工说明').fill('调整入口')
+        page.get_by_label('Gemini 分工说明').fill('更新断言')
+        page.get_by_label('隔离验证',exact=True).select_option('unit')
+        page.screenshot(path='.local/parallel-compose.png')
+        page.click('#start')
+        expect(page.locator('#panel')).to_contain_text('合并后隔离运行一次')
+        expect(page.locator('#panel')).to_contain_text('更新断言')
+        page.click('.runCode')
+        expect(page.locator('#codeView')).to_contain_text('统一验证通过',timeout=15000)
+        expect(page.locator('.teamProgress .badge.done')).to_have_count(2)
+        assert file.read_text()=='v = 1'
+        page.screenshot(path='.local/parallel-session.png')
+        page.click('.showDiff')
+        expect(page.locator('.patchView')).to_contain_text('+v = 4')
+        expect(page.locator('.patchView')).to_contain_text('main.v, 4')
+        page.click('.writeCode')
+        page.wait_for_selector('#codeView .stateName:has-text("已写入")')
+        assert file.read_text()=='v = 4' and 'main.v, 4' in test.read_text()
+        page.click('.showDiff')
+        page.click('.writeCode')
+        page.wait_for_selector('#codeView .stateName:has-text("已回滚")')
+        assert file.read_text()=='v = 1' and 'main.v, 1' in test.read_text()
         assert not errors,errors
         print('Desktop UI offline smoke passed')
         browser.close()

@@ -29,6 +29,13 @@
 @media(max-width:750px){.devEvent{grid-template-columns:1fr 1fr}.devEvent span{grid-column:1/-1}}
 #codeOptions .remember,.fileRow .remember{margin:0;white-space:nowrap}
 .engineBar.profilePicker{margin:0;gap:6px;min-width:0}
+.catalogBox{padding:14px 16px;background:var(--soft);border-radius:12px;margin:6px 0 16px}
+#panel .catalogBox .row{margin:0;gap:8px}
+#panel .catalogBox p{margin:8px 0 3px}
+.catalogBox .catalogRefresh{background:var(--accent);color:white;border:0}
+.catalogBox .catalogRefresh:disabled{opacity:.74}
+.catalogBox .catalogRefresh:disabled .glyph{animation:spin 1.5s linear infinite}
+.catalogInfo small{display:block;margin-bottom:6px}
 .engineBar.profilePicker select{max-width:min(100%,255px);text-overflow:ellipsis}
 #panel .profilePicker{margin:12px 0 18px}
 .runOptions{margin-top:12px;color:var(--muted)}
@@ -48,3 +55,12 @@
 #codeOptions .quiet{padding-left:0}
 #codeOptions .fileSummary{word-break:break-word}
 #codeOptions .row{align-items:center}
+.workGroups{border-block:1px solid var(--border);padding:6px 0 12px;margin-top:12px}
+.workGroups>.row{margin:6px 0}
+.workGroups>.row>input{flex:1;min-width:150px;padding:8px 10px;font-size:13px}
+.workGroups .fileSummary{padding:4px 0;border-top:1px solid var(--border)}
+.workGroups .fileSummary span{min-width:0}
+.workGroups .fileSummary select{flex-shrink:0}
+.workGroups .hint{display:block;margin-top:10px}
+.teamProgress{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:10px}
+.teamProgress .codeNotice{margin:8px 0;padding:12px 14px}

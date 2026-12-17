@@ -2,9 +2,17 @@
 const bookFields=['目标','架构','偏好','决策','已完成','进度','问题与教训','待办']
 const verifyModes=[['','手动验证'],['compile','Python 编译'],['unit','Python 单元测试'],['tests','测试 tests 目录'],['node','Node 测试']]
 const verifyCommands={compile:'python -m compileall -q .',unit:'python -m unittest discover -v',tests:'python -m unittest discover -s tests -v',node:'node --test --test-isolation=none'}
+function prettyModel(id){
+  if(!id)return ''
+  if(id==='gemini-pro-orchestrator')return 'Orchestrator (Carbon)'
+  const planner=id.match(/^gemini-pro-orchestrator-(.+)$/)
+  if(planner)return 'Orchestrator ('+planner[1][0].toUpperCase()+planner[1].slice(1)+')'
+  if(!/^(?:gemini|claude)-/.test(id))return id
+  return id.replace(/(\d)-(\d)/g,'$1.$2').split('-').map(s=>s==='xhigh'?'Extra High':s[0]?.toUpperCase()+s.slice(1)).join(' ')
+}
 function profileName(k,p={}){
   const value=p[k]
-  return [value?.model||config.providers[k]?.model||(k==='deepseek'?'deepseek-flash':shortModel(k)+' 默认'),value?.effort].filter(Boolean).join(' · ')
+  return [prettyModel(value?.model||config.providers[k]?.model)||(k==='deepseek'?'deepseek-flash':shortModel(k)+' 默认'),value?.effort].filter(Boolean).join(' · ')
 }
 function defaultProfiles(){
   return structuredClone(space?.profiles??ui.profiles??{})
@@ -16,11 +24,11 @@ function profileInput(k,profiles,label=''){
   function render(){
     box.replaceChildren()
     const old=profiles[k]||{},models=Object.keys(values)
-    const split=m=>k==='agy'?m?.match(/^(.*)-(low|medium|high|xhigh)$/):null
+    const split=m=>['agy','claude'].includes(k)?m?.match(/^(.*)-(low|medium|high|xhigh|max)$/):null
     const base=m=>split(m)?.[1]||m
     const ids=[...new Set(models.map(base))]
     const fallback=k==='codex'?'CLI 默认':k==='deepseek'?'deepseek-flash':config.providers[k]?.model||'渠道默认'
-    const opts=[['',fallback.endsWith('默认')?fallback:fallback+' · 默认'],...ids.map(m=>[m,m])]
+    const opts=[['',fallback.endsWith('默认')?fallback:prettyModel(base(fallback))+' · 默认'],...ids.map(m=>[m,prettyModel(m)])]
     if(old.model&&!models.includes(old.model))opts.push([old.model,old.model+' · 已不可用'])
     const model=choices(opts,old.model&&!models.includes(old.model)?old.model:base(old.model||''),name+' 型号')
     model.onchange=()=>{
@@ -32,8 +40,9 @@ function profileInput(k,profiles,label=''){
     }
     box.append(model)
     const active=old.model||config.providers[k]?.model
-    if(split(active)){
-      const levels=models.filter(m=>split(m)&&base(m)===base(active))
+    if(split(active)&&models.includes(active)){
+      const order=['low','medium','high','xhigh','max']
+      const levels=models.filter(m=>split(m)&&base(m)===base(active)).sort((a,b)=>order.indexOf(split(a)[2])-order.indexOf(split(b)[2]))
       const pick=choices(levels.map(m=>[m,strength(split(m)[2])+' · '+split(m)[2]]),active,name+' 思考强度')
       pick.onchange=()=>{profiles[k]={model:pick.value,effort:''};render()}
       box.append(pick)
@@ -53,11 +62,19 @@ function profileInput(k,profiles,label=''){
 function editProfiles(){
   modal('型号与思考强度')
   const prefs=defaultProfiles(),pid=space?.id
+  panel.append(catalogPanel())
   panel.append(el('p','hint',(pid?'保存到项目「'+space.name+'」':'保存到个人工作区')+'，下次发起任务生效。型号与强度以本机列表为准，账号可能另有限制。'))
-  for(const k of ['codex','agy','deepseek','claude']){
-    if(k==='claude'&&!config.providers.claude.ready)continue
-    panel.append(el('h3','',shortModel(k)),profileInput(k,prefs))
+  const fields=el('div','profileFields')
+  function draw(){
+    fields.replaceChildren()
+    for(const k of ['codex','agy','deepseek','claude']){
+      if(k==='claude'&&!config.providers.claude.ready&&!prefs[k])continue
+      fields.append(el('h3','',shortModel(k)),profileInput(k,prefs))
+      if(k==='claude')fields.append(el('small','hint','仅用于通用协作的重要审阅，当前调用上限 '+config.settings.limits.claude+' 次。'))
+    }
   }
+  fields.addEventListener('catalogUpdated',draw)
+  panel.append(fields);draw()
   panel.append(el('p','thread-note','DeepSeek Pro 按更高单价预留费用。切换型号不会调整预算上限。'),
     localButton('保存偏好',async()=>{
       if(pid){
@@ -140,12 +157,13 @@ function bookEditor(p,draft=null,run=null){
 }
 function validationOptions(state,root){
   const opts=el('div','row wrap runOptions')
-  opts.append(rowCheck('引用项目记忆',!!state.recall,v=>state.recall=v),
-    rowCheck('按需探索工程',!!state.explore,v=>state.explore=v))
-  const checks=choices(verifyModes,state.verify||'','隔离验证')
+  const parallel=state.backup==='parallel'
+  opts.append(rowCheck('引用项目记忆',!!state.recall,v=>state.recall=v))
+  if(!parallel)opts.append(rowCheck('按需探索工程',!!state.explore,v=>state.explore=v))
+  const checks=choices(parallel?[['','选择合并后验证…'],...verifyModes.slice(1)]:verifyModes,state.verify||'','隔离验证')
   checks.onchange=()=>{state.verify=checks.value;state.repair=false;codeOptions(state)}
   opts.append(checks)
-  if(state.verify)opts.append(rowCheck('失败时分享日志并修复一次',!!state.repair,v=>state.repair=v))
+  if(!parallel&&state.verify)opts.append(rowCheck('失败时分享日志并修复一次',!!state.repair,v=>state.repair=v))
   opts.append(localButton('项目背景与交接记录 · '+state.background.length+' 字',()=>editBackground(state),'quiet'))
   root.append(opts)
 }

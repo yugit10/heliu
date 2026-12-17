@@ -22,6 +22,25 @@ def update(used,size=10000,sid=SID):
 
 
 class Usage(unittest.TestCase):
+    def test_model_refresh_keeps_last_good_list(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(providers,"DATA",Path(tmp)), \
+                patch("providers.agy_path",return_value="agy.exe"),patch("providers.subprocess.run") as run:
+            run.return_value.stdout=("gemini-next-xhigh\tGemini Next\n  claude-demo-medium\tClaude\n"
+                                     "gemini-next-xhigh\tDuplicate\nother\nclaude-demo-high")
+            first=providers.refresh_google()
+            self.assertEqual(first["ids"],["gemini-next-xhigh","claude-demo-medium","claude-demo-high"])
+            self.assertEqual(run.call_args.args[0],["agy.exe","models"])
+            self.assertEqual(run.call_count,1)
+            self.assertEqual(providers.catalog()["claude"]["model"],"claude-demo-medium")
+            run.return_value.stdout="network error"
+            with self.assertRaises(ValueError):providers.refresh_google()
+            self.assertEqual(providers.google_info(),first)
+            run.return_value.stdout="gemini-new-medium\tNew"
+            providers.refresh_google()
+            self.assertFalse(providers.catalog()["claude"]["ready"])
+            with self.assertRaises(ValueError):
+                providers.profiles({"claude":{"model":"claude-demo-high"}})
+
     def test_generation_cli(self):
         for family,model in (("agy",MODEL),("claude","claude-test")):
             usage={}

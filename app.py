@@ -131,6 +131,7 @@ def create_app(db_path=None, invoke=providers.invoke):
                 pass
         settings = read_settings()
         return jsonify(roles=ROLES, team=team, providers=providers.catalog(), steps=new_steps(), example=example(),
+                       autoModels=bool(prefs and providers.agy_path()),
                        settings=settings, google=providers.google_info(),models=providers.model_options(),codexDefault=providers.local_default())
 
     def read_settings():
@@ -161,7 +162,13 @@ def create_app(db_path=None, invoke=providers.invoke):
 
     @app.post("/api/google")
     def google():
-        return jsonify(google=providers.refresh_google(), providers=providers.catalog(),models=providers.model_options())
+        error=""
+        try:info=providers.refresh_google()
+        except (ValueError,OSError):
+            info=providers.google_info()
+            error="反重力列表刷新失败，沿用上次结果" if info.get("ids") else "反重力列表不可用，请检查登录和网络"
+        return jsonify(google=info,providers=providers.catalog(),models=providers.model_options(),
+                       codexDefault=providers.local_default(),modelError=error)
 
     @app.post("/api/team")
     def team():
