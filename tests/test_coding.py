@@ -41,6 +41,9 @@ class Engineering(unittest.TestCase):
 
     def invoke(self,role,prompt,stop):
         self.calls.append((role["provider"],prompt))
+        if report:=role.get("_report"):
+            report("已接收输入")
+            report("已接收输入")
         return self.next(role["provider"])
 
     def post(self,action,bad=False,**obj):
@@ -154,6 +157,103 @@ class Engineering(unittest.TestCase):
         self.assertEqual(r["routing"]["attempts"],[])
         self.assertEqual(self.calls,[])
         self.act(r,"continue",True,provider="codex")
+
+    def auto(self):
+        obj=self.split_task()
+        jobs=obj.pop("parallel")
+        jobs[1]["note"]="提取公共函数"
+        obj.update(total=3,planner="codex",strengths=dict(agy="擅长依赖分析"))
+        return obj,dict(summary="解耦入口与公共函数",contract="采用整数 2",jobs=jobs)
+
+    def test_auto_assignment(self):
+        obj,plan=self.auto()
+        preview=self.post("preview",**obj)
+        self.assertEqual(self.calls,[])
+        self.assertIn("擅长依赖分析",preview["prompt"])
+        self.next=lambda k:json.dumps(plan) if len(self.calls)==1 else reply(name="main.py" if k=="codex" else "helper.py")
+        with patch("isolated.run",side_effect=lambda files,cmd:dict(command=cmd,status="命令成功")) as run:
+            self.start(**obj)
+            r=self.wait()
+        self.assertEqual(r["status"],"done",r.get("checkpoint"))
+        self.assertEqual(len(self.calls),3)
+        self.assertEqual(self.calls[0],("codex",preview["prompt"]))
+        self.assertTrue(all("采用整数 2" in msg for _,msg in self.calls[1:]))
+        self.assertEqual([a["key"] for a in r["routing"]["attempts"]],["plan","turn1","turn2"])
+        self.assertEqual(r["dev"]["parallel"],plan["jobs"])
+        self.assertTrue(all(len(r["steps"][k]["activity"])==1 for k in ("plan","turn1","turn2")))
+        run.assert_called_once()
+
+    def test_documents_without_interpreter(self):
+        obj,plan=self.auto()
+        self.post("preview",True,**dict(obj,verify="docs"))
+        names=["方法.md","结论.md"]
+        for job,n in zip(plan["jobs"],names):
+            job["paths"]=[n]
+            (self.root/n).write_text("v = 1")
+        obj.update(verify="docs",paths=names,write=names)
+        for issue in (True,False):
+            self.calls.clear()
+            self.next=lambda k:json.dumps(plan) if len(self.calls)==1 else reply(
+                name=names[int(k=="agy")],new="2\n<<<<<<< ours" if issue else "2")
+            self.start(**obj)
+            r=self.wait()
+            self.assertEqual(r["status"],"stopped" if issue else "done",r.get("checkpoint"))
+            if issue:
+                self.act(r,"apply",True)
+                self.act(r,"discard")
+            else:self.act(r,"apply")
+        self.assertEqual((self.root/names[0]).read_text(),"v = 2")
+
+    def test_review_only_never_writes(self):
+        obj,plan=self.auto()
+        obj.update(reviewOnly=True,verify="",write=[])
+        plan["unused"]=["notes.txt"]
+        self.post("preview",True,**dict(obj,write=["main.py"]))
+        for attack in (False,True):
+            self.calls.clear()
+            def work(k):
+                if len(self.calls)==1:return json.dumps(plan)
+                if attack and k=="codex":return reply()
+                return json.dumps(dict(done=True,summary="建议核对 "+k,edits=[]))
+            self.next=work
+            with patch("isolated.run") as run:
+                self.start(**obj)
+                r=self.wait()
+                run.assert_not_called()
+            self.assertEqual(r["status"],"stopped" if attack else "done",r.get("checkpoint"))
+            self.assertEqual(r["dev"]["state"],"reviewed")
+            self.assertIn("建议核对 agy",r["dev"]["summary"])
+            self.assertEqual(r["dev"]["changed"],[])
+            self.act(r,"apply",True)
+            self.assertEqual(self.file.read_bytes(),self.original)
+
+    def test_planner_review_skips_unneeded_model(self):
+        obj,plan=self.auto()
+        plan["jobs"].pop()
+        plan["unused"]=["helper.py"]
+        self.next=lambda k:json.dumps(plan) if len(self.calls)==1 else reply()
+        self.start(reviewPlan=True,**obj)
+        r=self.wait()
+        self.assertEqual(r["dev"]["plan"]["state"],"review")
+        self.assertEqual(len(self.calls),1)
+        with patch("isolated.run",side_effect=lambda files,cmd:dict(command=cmd,status="命令成功")):
+            self.act(r,"approvePlan")
+            r=self.wait()
+        self.assertEqual(len(self.calls),2)
+        self.assertEqual(r["dev"]["changed"],["main.py"])
+        self.act(r,"approvePlan",True)
+
+    def test_planner_rejects_out_of_scope_and_does_not_retry(self):
+        obj,plan=self.auto()
+        plan["jobs"][1]["paths"]=["notes.txt"]
+        self.next=lambda k:json.dumps(plan)
+        self.post("preview",True,**dict(obj,total=2))
+        self.start(**obj)
+        r=self.wait()
+        self.assertEqual(r["status"],"stopped")
+        self.assertEqual(len(self.calls),1)
+        self.assertIn("超出",r["checkpoint"])
+        self.assertEqual(r["dev"]["changed"],[])
 
     def test_quota_handoff_and_git(self):
         tree.git(self.root,["init","-q"])

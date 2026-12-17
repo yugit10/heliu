@@ -131,7 +131,7 @@ def create_app(db_path=None, invoke=providers.invoke):
                 pass
         settings = read_settings()
         return jsonify(roles=ROLES, team=team, providers=providers.catalog(), steps=new_steps(), example=example(),
-                       autoModels=bool(prefs and providers.agy_path()),
+                       autoModels=bool(prefs and providers.agy_path()),strengths=coding.STRENGTHS,
                        settings=settings, google=providers.google_info(),models=providers.model_options(),codexDefault=providers.local_default())
 
     def read_settings():

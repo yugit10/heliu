@@ -17,6 +17,22 @@ def count(value):
     return type(value) is int and 0<=value<=2**53-1
 
 
+def failure(detail):
+    text=str(detail).lower()
+    if overflow(text):return "反重力上下文超限，请缩短输入。"
+    if any(t in text for t in ("rate limit","quota exceeded","quota exhausted","usage limit","resource_exhausted","http 429")):
+        return "反重力用量受限，请稍后重试。"
+    if any(t in text for t in ("eof","connection reset","connection refused","tls handshake","timed out","timeout","deadline exceeded","no such host","network is unreachable")):
+        where="资格检查" if "eligibility" in text else "加载型号" if "loadcodeassist" in text else "请求"
+        return "反重力"+where+("时连接提前断开（EOF）" if "eof" in text else "遇到网络异常")+"，请检查网络或代理后刷新模型。"
+    if any(t in text for t in ("unauthorized","not logged in","unauthenticated","login required","401")):
+        return "反重力登录失效，请重新登录后刷新模型。"
+    if "model" in text and any(t in text for t in ("unrecognized","not recognized","not found","unsupported")):
+        return "反重力未识别所选型号，请刷新模型后核对。"
+    if "eligibility" in text:return "反重力账户资格检查失败，请检查登录和订阅状态。"
+    return "反重力未交付结果，渠道未提供可识别的原因。"
+
+
 def parse_result(data,model,usage,failed=False):
     try:
         result=json.loads(data)
@@ -38,11 +54,7 @@ def parse_result(data,model,usage,failed=False):
                 usage.pop("completion_tokens",None)
                 usage.pop("cached_tokens",None)
     if failed or result.get("status")!="SUCCESS":
-        if overflow(str(result.get("error",""))):
-            raise ValueError("反重力上下文超限，请缩短输入。")
-        if any(t in str(result.get("error","")).lower() for t in ("rate limit","quota exceeded","quota exhausted","usage limit","resource_exhausted")):
-            raise ValueError("反重力用量受限，请稍后重试。")
-        raise ValueError("反重力未交付结果，请检查登录、网络或额度。")
+        raise ValueError(failure(result.get("error","")))
     answer=result.get("response")
     if not isinstance(answer,str) or not answer.strip():
         raise ValueError("反重力未返回正文。")

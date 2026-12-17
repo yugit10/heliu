@@ -40,6 +40,25 @@ class Engine:
             db.execute("INSERT OR REPLACE INTO runs VALUES (?,?)",
                        (run["id"], json.dumps(run, ensure_ascii=False)))
 
+    def reporter(self,rid,key,stamp,extra=False):
+        """Bound activity writes and reject late events from a previous attempt."""
+        seen=set()
+        def report(note,approach=None):
+            if note in seen or len(seen)>=12:return
+            seen.add(note)
+            try:
+                with self.lock:
+                    r=self.get(rid)
+                    step=r["steps"][key]
+                    if extra:step=step["extras"][-1]
+                    if r["status"]!="running" or step.get("started")!=stamp or step["status"]!="running":return
+                    if approach and r.get("dev") and key!="plan":step["approach"]=approach
+                    step.setdefault("activity",[]).append(dict(time=time.time(),note=note[:180]))
+                    r["activityRevision"]=r.get("activityRevision",0)+1
+                    self.save(r)
+            except (KeyError,IndexError,sqlite3.Error):pass
+        return report
+
     def get(self, rid):
         with closing(sqlite3.connect(self.path)) as db:
             row = db.execute("SELECT body FROM runs WHERE id=?", (rid,)).fetchone()
@@ -116,7 +135,7 @@ class Engine:
             step["started"] = time.time()
             step["steeringCount"]=len(run.get("steering",[]))
             prompt,info=packed_prompt(run,key)
-            step.update(inputCopy=prompt,inputInfo=info,usage={})
+            step.update(inputCopy=prompt,inputInfo=info,usage={},activity=[])
             if role["provider"] == "manual":
                 step["status"] = "waiting"
             else:
@@ -164,7 +183,9 @@ class Engine:
                 route=dict(limits or record.get("routing",{}))
                 usage["billingModel"]=route["billingModel"]=profile.get("model","deepseek-flash")
                 entry=self.ledger.reserve(rid,route,prompt)
-            role=dict(role,_usage=usage,profile=profile)
+            step=record["steps"][key]
+            if limits is not None:step=step["extras"][-1]
+            role=dict(role,_usage=usage,profile=profile,_report=self.reporter(rid,key,step.get("started"),limits is not None))
             result = self.invoke(role, prompt, stop).strip()
             if not result:
                 raise ValueError("模型返回空内容，请检查接入配置。")

@@ -64,3 +64,19 @@
 .workGroups .hint{display:block;margin-top:10px}
 .teamProgress{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:10px}
 .teamProgress .codeNotice{margin:8px 0;padding:12px 14px}
+.processFeed{font-size:13px;color:var(--muted);margin:16px 0;overflow-wrap:anywhere}
+.processFeed summary{display:flex;gap:9px;cursor:pointer;align-items:center;list-style:none;padding:4px 0}
+.processFeed summary .glyph{width:14px;height:14px;transition:transform .15s}
+.processFeed[open] summary .glyph{transform:rotate(90deg)}
+.processFeed small,.processRow small,.liveTrace{font-variant-numeric:tabular-nums}
+.processFeed>.hint{display:block;margin:12px 0 10px 24px}
+.processRow{border-left:1px solid var(--border);padding:6px 16px;margin-left:7px;position:relative}
+.processRow:before{content:"";position:absolute;left:-4px;top:16px;width:7px;height:7px;background:var(--accent);border-radius:50%}
+.processRow .quiet{padding:4px 0;font-size:13px;font-weight:600;color:var(--ink)}
+.processTrack{display:flex;flex-wrap:wrap;gap:4px;line-height:1.8}
+.processTrack span+span:before{content:"›";margin:0 7px 0 4px}
+.approach,.liveTrace{white-space:pre-wrap;line-height:1.7;overflow-wrap:anywhere}
+.approach{margin:4px 0;color:var(--ink)}
+.working{color:var(--accent)}
+@media(prefers-reduced-motion:no-preference){.working{animation:workingPulse 2s ease-in-out infinite}}
+@keyframes workingPulse{50%{opacity:.62}}

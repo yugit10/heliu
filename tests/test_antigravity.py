@@ -1,4 +1,7 @@
 import json
+import io
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import threading
@@ -22,6 +25,73 @@ def update(used,size=10000,sid=SID):
 
 
 class Usage(unittest.TestCase):
+    def test_only_public_summary_is_emitted(self):
+        output=[]
+        stream=providers.PublicSummary(lambda *a:output.append(a))
+        stream.add('{"approach":"检查')
+        self.assertFalse(output)
+        stream.add('范围","edits":[')
+        self.assertEqual(output,[("思路摘要已返回","检查范围")])
+        stream.add('{"approach":"其他内容"}')
+        self.assertEqual(len(output),1)
+
+    def test_cli_activity_before_exit_and_usage_after_exit(self):
+        spawn=subprocess.Popen
+        for k in ("codex","agy"):
+            with tempfile.TemporaryDirectory() as folder:
+                observed=[]
+                def report(note):
+                    observed.append(note)
+                    if len(observed)>1:(Path(folder)/"seen").touch()
+                def stub(args,**kwargs):
+                    if k=="agy":self.assertIn("stream-json",args)
+                    events=([dict(type="turn.started"),dict(type="turn.completed",usage=dict(input_tokens=7))]
+                            if k=="codex" else [dict(event="init"),dict(event="result",result=dict(
+                                response="ok",usage=dict(input_tokens=7),status="SUCCESS"))])
+                    script="""import sys,time,pathlib
+if %r:assert sys.stdin.read()=='demo'
+print(%r,flush=True)
+for _ in range(300):
+    if pathlib.Path('seen').exists():break
+    time.sleep(.01)
+else:sys.exit(31)
+pathlib.Path('answer.txt').write_text('ok')
+print(%r,flush=True)"""%(k=="codex",json.dumps(events[0]),json.dumps(events[1]))
+                    return spawn([sys.executable,"-c",script],**kwargs)
+                role=dict(provider=k,profile=dict(model=MODEL),_usage={},_report=report)
+                with patch("providers.shutil.which",return_value="codex.exe"),patch("providers.agy_path",return_value="agy.exe"), \
+                        patch("providers.subprocess.Popen",side_effect=stub):
+                    self.assertEqual(providers.run_cli(role,"demo",threading.Event(),folder),"ok")
+                self.assertEqual(role["_usage"]["prompt_tokens"],7)
+
+    def test_events_filter_private_data_and_keep_result(self):
+        for name,items in [
+            ("agy",[dict(event="init"),dict(event="step_update",step_update=dict(step_type="agent_response",text_delta="private")),
+                    dict(event="result",result=dict(status="SUCCESS",response="ok"))]),
+            ("codex",[dict(type="turn.started"),dict(type="item.completed",item=dict(type="reasoning",text="private")),
+                      dict(type="turn.completed",usage=dict(input_tokens=7))])]:
+            notes=[]
+            buf=bytearray()
+            providers.stream_events(io.BytesIO(b"\n".join(json.dumps(o).encode() for o in items)),name,notes.append,buf)
+            self.assertEqual(len(notes),2)
+            self.assertNotIn("private",str(notes)+str(buf))
+            if name=="agy":self.assertEqual(ag.parse_result(buf,MODEL,{}),"ok")
+            else:self.assertEqual(providers.read_usage(buf)["prompt_tokens"],7)
+        notes=[]
+        packet=providers.deepseek_stream(io.BytesIO(
+            b'data: {"choices":[{"delta":{"reasoning_content":"private"}}]}\n'
+            b'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n'
+            b'data: {"usage":{"prompt_tokens":7},"choices":[]}\ndata: [DONE]\n'),notes.append,None)
+        self.assertNotIn("private",str(packet)+str(notes))
+        self.assertEqual(packet["usage"]["prompt_tokens"],7)
+        self.assertEqual(packet["choices"][0]["message"]["content"],"ok")
+
+    def test_eof_is_not_quota(self):
+        raw=json.dumps(dict(status="ERROR",error="Eligibility check failed: Post https://invalid.local/private EOF"))
+        with self.assertRaisesRegex(ValueError,"资格检查.*EOF") as caught:ag.parse_result(raw,MODEL,{})
+        self.assertNotIn("private",str(caught.exception))
+        self.assertNotIn("额度",str(caught.exception))
+
     def test_model_refresh_keeps_last_good_list(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(providers,"DATA",Path(tmp)), \
                 patch("providers.agy_path",return_value="agy.exe"),patch("providers.subprocess.run") as run:

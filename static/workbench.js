@@ -1,4 +1,57 @@
 'use strict'
+const processStates=new Map()
+function elapsedLabel(start,end=Date.now()/1000){
+  const s=Math.max(0,Math.floor(end-start))
+  return (s>=60?Math.floor(s/60)+' 分 ':'')+s%60+' 秒'
+}
+function activityLine(key,s,kind=''){
+  const row=el('div','processRow'),top=el('div','row wrap'),live=s.status==='running'
+  const duration=el('small','',elapsedLabel(s.started,s.ended))
+  if(live)duration.dataset.liveSince=s.started
+  const title=localButton(kind+shortModel(s.provider)+' · '+s.title,()=>stepDetail(key),'quiet')
+  title.append(icon('right'))
+  title.title='查看步骤、用量和完整输入'
+  top.append(title,el('span',live?'working':'',s.status==='done'?'已返回':statusText[s.status]),duration)
+  row.append(top)
+  if(s.activity?.length){
+    const track=el('div','processTrack')
+    for(const a of s.activity)track.append(el('span','',a.note))
+    row.append(track)
+  }
+  if(s.approach)row.append(el('p','approach','模型思路摘要 · '+s.approach))
+  else if(s.output&&key!=='plan')row.append(el('p','approach',s.output.slice(0,240)+(s.output.length>240?'…':'')))
+  if(s.edited?.length)row.append(el('p','hint','已修改快照 · '+s.edited.join('、')))
+  else if(s.status==='done'&&key!=='plan')row.append(el('p','hint','本轮未修改文件'))
+  if(s.error)row.append(el('p','error',s.error))
+  return row
+}
+function processFeed(r){
+  const box=el('details','processFeed'),head=el('summary'),live=r.status==='running'
+  const id=r.id+'-'+r.status
+  box.dataset.run=r.id
+  const entries=Object.entries(r.steps).filter(([,s])=>s.started&&s.provider)
+  const active=entries.filter(([,s])=>s.status==='running')
+  const label=active.length?active.map(([,s])=>shortModel(s.provider)+' · '+(s.activity?.at(-1)?.note||'等待渠道响应')).join('　'):
+    live?(r.dev?.changed.length&&r.dev.parallel?'正在统一验证':'正在核对渠道和预算'):'执行过程'
+  const seconds=entries.reduce((sum,[,s])=>sum+Math.max(0,(s.ended||s.started)-s.started),0)
+  const start=active.length?Math.min(...active.map(([,s])=>s.started)):r.created
+  const time=el('small','',live?elapsedLabel(start):entries.length+' 步')
+  if(live)time.dataset.liveSince=start
+  if(!live&&entries.length)time.textContent=entries.length+' 步 · 调用累计 '+elapsedLabel(0,seconds)
+  head.append(icon('right'),el('span',live?'working':'',label),time)
+  box.append(head)
+  if(!entries.length)box.append(el('p','hint','尚无模型调用记录'))
+  for(const [key,s] of entries)box.append(activityLine(key,s))
+  box.append(el('small','hint','活动来自渠道事件和本机操作。思路摘要由模型在答复中提供，未提供时仅显示已有记录。'))
+  box.open=processStates.get(id)??live
+  box.ontoggle=()=>{if(box.isConnected)processStates.set(id,box.open)}
+  return box
+}
+setInterval(()=>{
+  if(!document.hidden&&current?.status==='running'){
+    for(const t of document.querySelectorAll('[data-live-since]'))t.textContent=elapsedLabel(Number(t.dataset.liveSince))
+  }
+},1000)
 function activity(r){
   const box=el('details','activity')
   box.open=r.status==='running'||!!$('#overview .activity')?.open
@@ -22,8 +75,9 @@ function fillEvents(list,r){
     line.dataset.key=a.key
     const elapsed=(a.ended||item.ended||Date.now()/1000)-a.time
     const kind=extra?(extra.kind==='ask'?'追问 · ':'重跑 · '):''
+    const action=state==='running'?item.activity?.at(-1)?.note:null
     line.append(el('time','',new Date(a.time*1000).toLocaleTimeString()),el('b','',provider(a.provider)),
-      el('span','',kind+s.title),el('small','',state==='unknown'?'':Math.max(0,elapsed).toFixed(1)+' 秒'),
+      el('span',action?'working':'',kind+s.title+(action?' · '+action:'')),el('small','',state==='unknown'?'':Math.max(0,elapsed).toFixed(1)+' 秒'),
       state==='unknown'?el('span','','历史记录'):badge(state))
     list.append(line)
   }

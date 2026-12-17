@@ -1,7 +1,7 @@
 'use strict'
 const bookFields=['目标','架构','偏好','决策','已完成','进度','问题与教训','待办']
 const verifyModes=[['','手动验证'],['compile','Python 编译'],['unit','Python 单元测试'],['tests','测试 tests 目录'],['node','Node 测试']]
-const verifyCommands={compile:'python -m compileall -q .',unit:'python -m unittest discover -v',tests:'python -m unittest discover -s tests -v',node:'node --test --test-isolation=none'}
+const verifyCommands={docs:'文档文本检查',compile:'python -m compileall -q .',unit:'python -m unittest discover -v',tests:'python -m unittest discover -s tests -v',node:'node --test --test-isolation=none'}
 function prettyModel(id){
   if(!id)return ''
   if(id==='gemini-pro-orchestrator')return 'Orchestrator (Carbon)'
@@ -157,12 +157,13 @@ function bookEditor(p,draft=null,run=null){
 }
 function validationOptions(state,root){
   const opts=el('div','row wrap runOptions')
-  const parallel=state.backup==='parallel'
+  const parallel=['parallel','auto'].includes(state.backup)
   opts.append(rowCheck('引用项目记忆',!!state.recall,v=>state.recall=v))
   if(!parallel)opts.append(rowCheck('按需探索工程',!!state.explore,v=>state.explore=v))
-  const checks=choices(parallel?[['','选择合并后验证…'],...verifyModes.slice(1)]:verifyModes,state.verify||'','隔离验证')
+  if(!parallel&&state.verify==='docs')state.verify=''
+  const checks=choices(parallel?[['','选择合并后验证…'],['docs','文档文本检查'],...verifyModes.slice(1)]:verifyModes,state.verify||'','隔离验证')
   checks.onchange=()=>{state.verify=checks.value;state.repair=false;codeOptions(state)}
-  opts.append(checks)
+  if(state.backup!=='auto'||!state.readOnly)opts.append(checks)
   if(!parallel&&state.verify)opts.append(rowCheck('失败时分享日志并修复一次',!!state.repair,v=>state.repair=v))
   opts.append(localButton('项目背景与交接记录 · '+state.background.length+' 字',()=>editBackground(state),'quiet'))
   root.append(opts)

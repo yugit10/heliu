@@ -7,11 +7,21 @@ from werkzeug.serving import make_server
 import app, providers, quotas
 from unittest.mock import patch
 
+planning_gate=threading.Event()
+
 def mock_inference(role,prompt,stop):
+    if prompt.startswith("你是并行分工中的只读审阅者"):
+        return json.dumps(dict(summary="请核实取值约束",done=True,edits=[]))
+    if prompt.startswith("你是工程分工协调员"):
+        role["_report"]("已接收输入")
+        planning_gate.wait(20)
+        return json.dumps(dict(summary="按实现和测试分配",contract="默认取值为 4",unused=[],jobs=[
+            dict(provider="codex",paths=["main.py"],note="修改入口"),
+            dict(provider="agy",paths=["test_main.py"],note="核对测试断言")]))
     if prompt.startswith("你是并行分工"):
         edit=(dict(path="main.py",before="v = 1",after="v = 4") if role["provider"]=="codex" else
               dict(path="test_main.py",before="main.v, 1",after="main.v, 4"))
-        return json.dumps(dict(summary="同步取值",done=True,edits=[edit]))
+        return json.dumps(dict(approach="保持接口一致，核对断言",summary="同步取值",done=True,edits=[edit]))
     if prompt.startswith("你是唯一的工程执行者"):
         if "v = 1" in prompt:
             return json.dumps(dict(summary="改为 2",next="复核结果",done=False,edits=[dict(path="main.py",before="v = 1",after="v = 2")]))
@@ -306,7 +316,8 @@ def run():
         page.click('.previewCode')
         expect(page.locator('.handoffPreview')).to_contain_text('v = 2')
         page.click('.continueCode')
-        page.wait_for_selector('#codeView .badge.done',timeout=15000)
+        page.wait_for_selector('#codeView .badge.review',timeout=15000)
+        expect(page.locator('#codeView .processFeed summary')).to_contain_text('2 步')
         expect(page.locator('#codeView')).to_contain_text('复核完成')
         expect(page.locator('#codeView')).to_contain_text('Gemini Demo High')
         expect(page.locator('#codeView')).to_contain_text('命令成功')
@@ -368,6 +379,46 @@ def run():
         page.click('.writeCode')
         page.wait_for_selector('#codeView .stateName:has-text("已回滚")')
         assert file.read_text()=='v = 1' and 'main.v, 1' in test.read_text()
+        page.get_by_text('下一项任务',exact=True).click()
+        page.get_by_text('沿用进度与文件范围',exact=True).click()
+        page.fill('#goal','实现和测试都使用默认值 4')
+        page.get_by_label('协作模式',exact=True).select_option('auto')
+        page.get_by_label('规划模型',exact=True).select_option('codex')
+        page.get_by_label('规划后先确认').check()
+        page.get_by_label('隔离验证',exact=True).select_option('unit')
+        page.get_by_label('Gemini 能力偏好').fill('擅长边界和测试')
+        page.screenshot(path='.local/auto-compose.png')
+        page.click('#start')
+        expect(page.locator('#panel')).to_contain_text('擅长边界和测试')
+        expect(page.locator('#panel')).to_contain_text('最多 3 次调用')
+        page.click('.runCode')
+        expect(page.locator('.processFeed summary')).to_contain_text('已接收输入',timeout=12000)
+        expect(page.locator('.processRow')).to_be_visible()
+        page.screenshot(path='.local/auto-feed.png')
+        page.locator('.processRow button').first.click()
+        expect(page.locator('#panel')).to_contain_text('已接收输入')
+        planning_gate.set()
+        expect(page.locator('#panel')).to_contain_text('按实现和测试分配',timeout=10000)
+        page.keyboard.press('Escape')
+        page.click('.approvePlan')
+        expect(page.locator('#codeView')).to_contain_text('统一验证通过',timeout=15000)
+        expect(page.locator('.processRow').first).not_to_be_visible()
+        page.locator('.processFeed summary').click()
+        expect(page.locator('.processFeed')).to_contain_text('保持接口一致，核对断言')
+        page.screenshot(path='.local/auto-result.png')
+        page.get_by_text("结束且不写入",exact=True).click()
+        page.get_by_text('下一项任务',exact=True).click()
+        page.get_by_text('沿用进度与文件范围',exact=True).click()
+        page.fill('#goal','只给建议')
+        page.get_by_label('协作模式',exact=True).select_option('auto')
+        page.get_by_label('只读审阅',exact=True).check()
+        page.click('#start')
+        expect(page.locator('#panel')).to_contain_text('不接受修改')
+        page.click('.runCode')
+        expect(page.locator('#codeView')).to_contain_text('只读审阅完成',timeout=15000)
+        expect(page.locator('#codeView')).to_contain_text('请核实取值约束')
+        expect(page.locator('.showDiff')).to_have_count(0)
+        assert file.read_text()=='v = 1'
         assert not errors,errors
         print('Desktop UI offline smoke passed')
         browser.close()

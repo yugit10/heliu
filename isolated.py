@@ -11,6 +11,7 @@ import source_tree as tree
 
 APP=Path(__file__).resolve().parent/"desktop-app"
 PRESETS={
+    "docs":"文档文本检查",
     "compile":"python -m compileall -q .",
     "unit":"python -m unittest discover -v",
     "tests":"python -m unittest discover -s tests -v",
@@ -29,6 +30,18 @@ def command(value):
 
 
 def run(files,value):
+    if value==PRESETS["docs"]:
+        count=0
+        issues=[]
+        for name,raw in files.items():
+            if raw is None or not name.lower().endswith((".md",".rst",".txt")):continue
+            text=tree.validate(name,raw)
+            count+=1
+            if not text.strip():issues.append(name+" 内容为空")
+            if re.search(r"^(?:<<<<<<<|>>>>>>>)(?:\s|$)",text,re.M):issues.append(name+" 存在冲突标记")
+        if not count:raise ValueError("未找到可检查的文档")
+        return dict(command=value,code=None,status="文档检查失败" if issues else "文档检查通过",seconds=0,
+                    output="\n".join(issues) or f"{count} 份文档通过 UTF-8、非空及冲突标记检查。未核实事实或引用。")
     tool,args=command(value)
     runner=APP/"Runner.exe"
     if not runner.is_file():raise ValueError("请先构建合流的隔离执行器")

@@ -52,13 +52,65 @@ def secret():
     return _key or os.getenv("DEEPSEEK_API_KEY")
 
 
-def deepseek(prompt, usage=None, profile=None):
+class PublicSummary:
+    """Read only the first explicit, user-facing approach field of an engineering reply."""
+    def __init__(self,report):
+        self.report=report
+        self.prefix=""
+
+    def add(self,chunk):
+        if self.prefix is None or not isinstance(chunk,str):return
+        self.prefix+=chunk[:4096]
+        start=re.match(r'^\s*(?:\x60{3}(?:json)?\s*)?\{\s*"approach"\s*:\s*"',self.prefix)
+        if start:
+            try:value,_=json.JSONDecoder().raw_decode(self.prefix,start.end()-1)
+            except ValueError:pass
+            else:
+                self.prefix=None
+                if value.strip():self.report("思路摘要已返回",value.strip()[:700])
+                return
+        if len(self.prefix)>4096:self.prefix=None
+
+
+def deepseek_stream(response,report,stop):
+    parts=[]
+    finish=None
+    usage={}
+    size=0
+    thinking=writing=False
+    summary=PublicSummary(report)
+    report("DeepSeek 已连接")
+    for line in response:
+        if stop and stop.is_set():raise ValueError("已停止")
+        if not line.startswith(b"data:"):continue
+        data=line[5:].strip()
+        if data==b"[DONE]":break
+        packet=json.loads(data)
+        if packet.get("usage"):usage=packet["usage"]
+        for choice in packet.get("choices",[]):
+            delta=choice.get("delta") or {}
+            if not thinking and delta.get("reasoning_content"):
+                thinking=True
+                report("模型正在推理")
+            if delta.get("content"):
+                if not writing:report("正在生成答复")
+                writing=True
+                size+=len(delta["content"])
+                if size>200000:raise ValueError
+                parts.append(delta["content"])
+                summary.add(delta["content"])
+            if choice.get("finish_reason"):finish=choice["finish_reason"]
+    return dict(usage=usage,choices=[dict(finish_reason=finish,message=dict(content="".join(parts)))])
+
+
+def deepseek(prompt, usage=None, profile=None, report=None, stop=None):
     token = secret()
     if not token:
         raise ValueError("请先在模型接入中填写 DeepSeek API 密钥")
     profile=profile or {}
     body = dict(model=profile.get("model","deepseek-flash"), messages=[dict(role="user", content=prompt)],
-                max_tokens=8192, stream=False)
+                max_tokens=8192, stream=bool(report))
+    if report:body["stream_options"]=dict(include_usage=True)
     if profile.get("effort"):
         enabled=profile["effort"]!="none"
         body["thinking"]={"type":"enabled" if enabled else "disabled"}
@@ -68,7 +120,7 @@ def deepseek(prompt, usage=None, profile=None):
                                 headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
     try:
         with urllib.request.build_opener(NoRedirect()).open(req, timeout=300) as response:
-            packet = json.load(response)
+            packet = deepseek_stream(response,report,stop) if report else json.load(response)
             if usage is not None:
                 usage.update({k:v for k,v in (packet.get("usage") or {}).items() if type(v) is int and v>=0})
                 details=(packet.get("usage") or {}).get("prompt_tokens_details") or {}
@@ -248,7 +300,7 @@ def invoke(role, prompt, stop):
             return ""
         if role["provider"] == "deepseek":
             if not role.get("profile") and "_usage" not in role:return deepseek(prompt)
-            return deepseek(prompt,role.get("_usage"),role.get("profile"))
+            return deepseek(prompt,role.get("_usage"),role.get("profile"),role.get("_report"),stop)
         with tempfile.TemporaryDirectory(prefix="confluence-") as work:
             return run_cli(role, prompt, stop, work)
     finally:
@@ -272,6 +324,40 @@ def read_usage(data):
     return {}
 
 
+def stream_events(pipe,provider,report,buffer):
+    """Keep the terminal envelope and whitelisted activity only. Never log raw deltas."""
+    codex=provider=="codex"
+    summary=PublicSummary(report)
+    labels={"command_execution":"运行命令","file_change":"处理文件变更","mcp_tool_call":"调用工具",
+            "web_search":"检索资料","todo_list":"更新计划","reasoning":"模型推理","agent_message":"生成答复"}
+    with pipe:
+        for line in pipe:
+            try:event=json.loads(line)
+            except (ValueError,UnicodeError):continue
+            if not isinstance(event,dict):continue
+            if codex:
+                kind=event.get("type")
+                if kind=="turn.started":report("Codex 已开始处理")
+                elif kind=="turn.completed":buffer[:]=line
+                elif kind in ("item.started","item.completed","item.updated"):
+                    item=event.get("item")
+                    label=labels.get(str(item.get("type"))) if isinstance(item,dict) else None
+                    if label:report(label+("完成" if kind=="item.completed" else "中"))
+                    if label=="生成答复" and kind=="item.completed":summary.add(item.get("text"))
+            elif event.get("event")=="init":report("反重力会话已建立")
+            elif event.get("event")=="step_update":
+                step=event.get("step_update")
+                if not isinstance(step,dict):continue
+                label={"user_input":"已接收输入","agent_response":"生成答复","run_command":"运行命令",
+                       "tool_call":"调用工具","thinking":"模型推理","view_file":"查看文件",
+                       "write_to_file":"写入隔离文件","search_web":"检索资料"}.get(str(step.get("step_type")))
+                if label:report(label if label=="已接收输入" else label+("完成" if step.get("state")=="DONE" else "中"))
+                if step.get("step_type")=="agent_response":summary.add(step.get("text_delta"))
+            elif event.get("event")=="result" and isinstance(event.get("result"),dict):
+                buffer[:]=json.dumps(event["result"],ensure_ascii=False).encode()
+            elif "status" in event:buffer[:]=line
+
+
 def run_cli(role, prompt, stop, work):
     provider = role["provider"]
     if provider not in ("codex", "claude", "agy"):
@@ -283,6 +369,7 @@ def run_cli(role, prompt, stop, work):
     args = [exe, "exec", "--json", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",
             "--sandbox", "read-only", "--color", "never", "-o", "answer.txt", "-"]
     profile=role.get("profile") or {}
+    report=role.get("_report")
     if provider=="codex" and profile.get("model"):
         flags=["--model",profile["model"]]
         if profile.get("effort"):flags+=["-c","model_reasoning_effort="+json.dumps(profile["effort"])]
@@ -294,13 +381,22 @@ def run_cli(role, prompt, stop, work):
         if os.name == "nt" and (not exe.lower().endswith(".exe") or
                                 len(subprocess.list2cmdline([prompt]).encode("utf-16-le")) > 62000):
             raise ValueError("需要 agy.exe 且指令不超过约 3 万字。请缩短输入。")
-        args = [exe, "--model", model, "--mode", "plan", "--disable-slash-commands", "--output-format", "json", "-p", prompt]
+        args = [exe, "--model", model, "--mode", "plan", "--disable-slash-commands", "--output-format",
+                "stream-json" if report else "json", "-p", prompt]
     env = cli_env()
     proc = subprocess.Popen(args, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, creationflags=HIDDEN, env=env)
     data = prompt.encode("utf-8") if provider == "codex" else b""
     deadline = time.monotonic() + 600
+    reader=None
     try:
+        if report:
+            report("已启动本机 CLI")
+            buffer=bytearray()
+            # communicate still owns stdin/stderr, including timeout and cancellation.
+            pipe,proc.stdout=proc.stdout,None
+            reader=threading.Thread(target=stream_events,args=(pipe,provider,report,buffer),daemon=True)
+            reader.start()
         while not stop.is_set():
             try:
                 out, err = proc.communicate(data, timeout=0.5)
@@ -311,6 +407,10 @@ def run_cli(role, prompt, stop, work):
                     raise TimeoutError("单步超过 10 分钟，请稍后继续。")
         else:
             return ""
+        if reader:
+            reader.join(5)
+            if reader.is_alive():raise ValueError("渠道输出尚未结束，无法确认交付")
+            out=bytes(buffer)
         if proc.returncode != 0 or (provider == "codex" and not result.exists()):
             detail = err.decode("utf-8", errors="replace").lower()
             if overflow(detail) or (provider=="codex" and overflow(out[-4096:].decode("utf8","ignore"))):
@@ -319,6 +419,7 @@ def run_cli(role, prompt, stop, work):
                 raise ValueError("反重力用量受限，请稍后重试。")
             if provider!="codex" and out.strip().startswith(b"{"):
                 return agy_usage.parse_result(out,model,role.get("_usage",{}),failed=True)
+            if provider!="codex" and detail:raise ValueError(agy_usage.failure(detail))
             if "rate limit" in detail or "usage limit" in detail:
                 raise ValueError(f"{provider} 用量受限，请稍后重试。")
             if any(s in detail for s in ("unauthorized", "sign in", "authentication", "login", "401")):

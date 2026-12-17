@@ -238,7 +238,7 @@ function settingsPage(id){
     if(key===id)link.setAttribute('aria-current','page')
     nav.append(link)
   }
-  nav.append(el('small','','合流　v2.2.0'))
+  nav.append(el('small','','合流　v2.3.0'))
   panel.append(el('h2','subtitle',pages[id][0]))
 }
 function privacy(){
@@ -330,7 +330,7 @@ function models(){
 }
 function help(){
   settingsPage('help')
-  panel.append(markdown('## 1　连接模型\nCodex 与反重力沿用本机登录。在「模型与密钥」保存 DeepSeek 官方 API 密钥，可选 Windows 本机加密。点击「刷新模型」读取反重力 CLI 和 Codex 本机型号列表。\n## 2　设置分工\n通用任务默认由 Codex 规划并汇总，DeepSeek 做分析，Gemini 写方案，执行双方互审。自动模式按关键词识别开发与写作，也可直接指定策略。重要审阅只有在检测到 Claude、上限为 1 且勾选时才启用。\n## 3　控制用量\n每次发起任务前可预览分工。额度以合流发起的步骤次数计算，实际计费按服务商规则。失败、替补、停止后重新发起都计入上限，继续同一个任务不会重置额度。\n## 4　跟踪结果\n展开 Agent 活动查看每次调用。任务完成后点击步骤，可给原稿评分、追问或重跑单步并比较版本。每次追加都需确认，占用原任务次数。异常时自动避开失败渠道，预算不足时停止。已完成的任务可导出 Markdown。\n## 5　本地工程\n点击「打开文件夹」，选择可共享的文本，按需勾选可写文件。切换到「并行分工」可把不同文件交给 2–3 个模型，每个模型提交一次。请选入测试和依赖文件，核对分工和验证命令。所有组完成后统一验证，验证通过才能写入。单模型模式下，预览后由一个模型连续工作，可授权额度不足时自动交接。暂停后可核对下一轮完整输入。修改保存在本地 Git 快照，查看差异并确认后才写入。可从「从 Codex 导入」选择本机会话，核对长期记忆后保存。勾选「引用项目记忆」会在任务预览中列出摘录。选择「按需探索工程」可授权额外的只读文件。\n## 6　型号与验证\n在工程输入框下方选择型号与思考强度。F2 → 模型与密钥可保存偏好。选择验证预设，或在暂停后打开隔离终端运行 Python 和 Node 命令。只对可信代码启用验证。日志默认留在本机。\n## 数据范围\n工程模式会将所选文件全文或节选和进度发送给授权渠道。目标、角色分工和相应上游成果会发送到所选和替补服务商。任务保存在本机，CLI 也可能保留历史。请不要将密钥或敏感资料写在任务里。'))
+  panel.append(markdown('## 1　连接模型\nCodex 与反重力沿用本机登录。在「模型与密钥」保存 DeepSeek 官方 API 密钥，可选 Windows 本机加密。点击「刷新模型」读取反重力 CLI 和 Codex 本机型号列表。\n## 2　设置分工\n通用任务默认由 Codex 规划并汇总，DeepSeek 做分析，Gemini 写方案，执行双方互审。自动模式按关键词识别开发与写作，也可直接指定策略。重要审阅只有在检测到 Claude、上限为 1 且勾选时才启用。\n## 3　控制用量\n每次发起任务前可预览分工。额度以合流发起的步骤次数计算，实际计费按服务商规则。失败、替补、停止后重新发起都计入上限，继续同一个任务不会重置额度。\n## 4　跟踪结果\n展开 Agent 活动查看每次调用。任务完成后点击步骤，可给原稿评分、追问或重跑单步并比较版本。每次追加都需确认，占用原任务次数。异常时自动避开失败渠道，预算不足时停止。已完成的任务可导出 Markdown。\n## 5　本地工程\n点击「打开文件夹」，选择可共享的文本，按需勾选可写文件。切换到「AI 自动分工」，由 Codex 或 Gemini 用一次调用生成分工和共同约定。可勾选「规划后先确认」。每组最多执行一次，也可选「并行分工 · 手动」自行指定文件。展开「执行过程」查看渠道事件和模型返回的思路摘要。请选入测试和依赖文件，核对分工和验证命令。所有组完成后统一验证，验证通过才能写入。单模型模式下，预览后由一个模型连续工作，可授权额度不足时自动交接。暂停后可核对下一轮完整输入。修改保存在本地 Git 快照，查看差异并确认后才写入。可从「从 Codex 导入」选择本机会话，核对长期记忆后保存。勾选「引用项目记忆」会在任务预览中列出摘录。选择「按需探索工程」可授权额外的只读文件。\n## 6　型号与验证\n在工程输入框下方选择型号与思考强度。F2 → 模型与密钥可保存偏好。选择验证预设，或在暂停后打开隔离终端运行 Python 和 Node 命令。只对可信代码启用验证。日志默认留在本机。\n## 数据范围\n工程模式会将所选文件全文或节选和进度发送给授权渠道。目标、角色分工和相应上游成果会发送到所选和替补服务商。任务保存在本机，CLI 也可能保留历史。请不要将密钥或敏感资料写在任务里。'))
 }
 let spent=0
 const finance={low:'降频线（%）',reserve:'保留线（%）',taskCny:'DeepSeek 每项预算（元）',dayCny:'DeepSeek 每日预算（元）'}
@@ -381,6 +381,7 @@ async function stepDetail(key){
   const row=el('div','row')
   row.append(avatar(s.role),el('b','',provider(s.provider||member.provider)),badge(s.status))
   panel.append(row,el('p','hint',member.brief))
+  if(s.status==='running'||s.activity?.length)panel.append(el('p','hint liveTrace',s.activity?.map(a=>a.note).join(' → ')||'等待渠道响应'))
   if(s.verdict)panel.append(el('p','hint','审阅意见 · '+s.verdict))
   if(s.error)panel.append(el('p','error',s.error))
   for(const old of s.previous||[])panel.append(el('p','hint','曾指派给 '+provider(old.provider)+'　'+old.error))
@@ -578,12 +579,24 @@ async function refresh(){
   if(current&&(['running','waiting'].includes(current.status)||current.contextPending?.length)){
     const next=await api('runs/'+current.id)
     if(token!==serial)return
+    const progress=next.activityRevision!==current.activityRevision
     const changed=next.dev?.version!==current.dev?.version||next.pauseAfter!==current.pauseAfter||next.status!==current.status||Object.keys(next.steps).some(k=>next.steps[k].status!==current.steps[k]?.status||current.steps[k]?.provider!==next.steps[k].provider)
     const refreshContext=dialog.open&&panel.querySelector('[data-context-panel]')?.dataset.contextPanel
     const updatedWindow=JSON.stringify(current.contextPending)!==JSON.stringify(next.contextPending)
-    if(changed){
+    if(changed||progress){
       const refreshStep=dialog.open&&$('#dialog-title').textContent.startsWith(next.steps[selected]?.title+' ·')&&(current.side||current.steps[selected]?.status!==next.steps[selected].status)
-      current=next;render()
+      current=next
+      if(changed)render()
+      else if(next.dev)$('#codeView .processFeed')?.replaceWith(processFeed(next))
+      if(progress&&updatedWindow)contextBar()
+      if(progress&&dialog.open&&next.steps[selected]&&panel.querySelector('.liveTrace')){
+        panel.querySelector('.liveTrace').textContent=next.steps[selected].activity?.map(a=>a.note).join(' → ')||'等待渠道响应'
+        const info=panel.querySelector('.liveApproach')
+        if(info&&next.steps[selected].approach){
+          info.hidden=false
+          info.querySelector('.approach').textContent=next.steps[selected].approach
+        }
+      }
 
       if(refreshStep)await stepDetail(selected)
     }else if(updatedWindow){
