@@ -2,6 +2,7 @@
 from contextlib import closing
 import json
 import sqlite3
+import providers
 from flask import jsonify,request
 from projects import checked
 
@@ -64,7 +65,9 @@ def register(app,engine,payload):
             value=obj.get("value")
             if not isinstance(value,dict):raise ValueError("设置格式错误")
             if key=="prefs":
+                prefs=providers.profiles(value.get("profiles",{})) if "profiles" in value else None
                 value={k:v for k,v in value.items() if k in ("theme","width","mask","compact","alerts","project") and type(v) in (bool,int,str)}
+                if prefs is not None:value["profiles"]=prefs
             elif key.startswith("draft:"):
                 value={k:v for k,v in value.items() if k in ("goal","accept","important","economy","size","remember","compactInput","extract","staged") and type(v) in (str,bool)}
                 if not (value.get("goal") or value.get("accept")):

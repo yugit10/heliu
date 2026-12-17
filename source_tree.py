@@ -187,7 +187,7 @@ class Archive:
         return git(self.path,["diff","--no-ext-diff","--no-textconv","--no-color",base,head,"--"]).decode("utf8","replace")
 
 
-def replace(files,changes,writable):
+def replace(files,changes,writable,limit=1500000):
     if not isinstance(changes,list) or len(changes)>40:raise ValueError("单轮最多 40 项修改")
     result=files.copy()
     for change in changes:
@@ -205,7 +205,7 @@ def replace(files,changes,writable):
         if raw and b"\r\n" in raw:text=text.replace("\n","\r\n")
         result[name]=(codecs.BOM_UTF8 if raw and raw.startswith(codecs.BOM_UTF8) else b"")+text.encode()
         validate(name,result[name])
-    if sum(len(v or b"") for v in result.values())>1500000:raise ValueError("选中文件合计超出 1.5 MB")
+    if sum(len(v or b"") for v in result.values())>limit:raise ValueError("选中文件超出快照容量")
     return result
 
 

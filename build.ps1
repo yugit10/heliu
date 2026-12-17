@@ -31,6 +31,8 @@ $stream.Close()
 $draw.Dispose()
 $bitmap.Dispose()
 $compiler = "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+& $compiler /nologo /target:exe /platform:x64 /codepage:65001 "/out:$dest\Runner.exe" Runner.cs
+if ($LASTEXITCODE) {throw "Isolated runner build failed"}
 & $compiler /nologo /target:winexe /platform:x64 /codepage:65001 /win32icon:.local\icon.ico "/out:$dest\合流.exe" "/reference:$dest\Microsoft.Web.WebView2.Core.dll" Desktop.cs
 if ($LASTEXITCODE) {throw "Windows build failed"}
 if (!(Test-Path .local\embed.zip)){

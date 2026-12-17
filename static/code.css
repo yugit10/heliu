@@ -28,6 +28,19 @@
 #codeView .taskline span:not(.badge){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:750px){.devEvent{grid-template-columns:1fr 1fr}.devEvent span{grid-column:1/-1}}
 #codeOptions .remember,.fileRow .remember{margin:0;white-space:nowrap}
+.engineBar.profilePicker{margin:0;gap:6px;min-width:0}
+.engineBar.profilePicker select{max-width:min(100%,255px);text-overflow:ellipsis}
+#panel .profilePicker{margin:12px 0 18px}
+.runOptions{margin-top:12px;color:var(--muted)}
+.runOptions select{width:auto;border:0;background:var(--soft);font-size:13px;padding:7px}
+.runOptions .quiet,.profilePicker .quiet{font-size:12px}
+.bookGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(255px,1fr));gap:12px;margin:16px 0}
+.bookField{display:grid;gap:6px;font-size:13px}
+.bookField textarea.reply{margin:0;min-height:78px;line-height:1.6}
+.importList{margin:12px 0 20px}
+.importList .remember{padding:13px 4px;gap:10px;margin:0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+.importList .remember input{flex-shrink:0}
+.importList .remember small{margin-left:auto;white-space:nowrap}
 #codeHead .pathLabel{flex:1;min-width:80px}
 .codeFoot{margin-top:18px}
 .badge.review{color:var(--accent);background:var(--soft)}

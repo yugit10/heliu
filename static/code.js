@@ -41,8 +41,8 @@ window.chrome?.webview?.addEventListener('message',e=>{
 function stateForCode(){
   if(!codeState.has(space.id)){
     const ids=['codex','agy','deepseek']
-    const primary=ids.find(k=>config.providers[k]?.ready&&config.settings.limits[k])||'codex'
-    codeState.set(space.id,{list:[],new:[],files:new Map(),primary,backup:'',total:Math.min(config.settings.limits[primary]||1,4),staged:false,background:''})
+    const primary=space.primary||ids.find(k=>config.providers[k]?.ready&&config.settings.limits[k])||'codex'
+    codeState.set(space.id,{list:[],new:[],files:new Map(),primary,profiles:defaultProfiles(),backup:'',total:Math.min(config.settings.limits[primary]||1,4),staged:false,background:''})
   }
   return codeState.get(space.id)
 }
@@ -58,7 +58,7 @@ function renderCode(r){
   if(!head.hidden){
     const main=el('div','row wrap')
     main.append(icon('folder'),el('b','',space.name),el('span','pathLabel',space.root),el('div','spacer'))
-    if(code)main.append(localButton('工程统计',projectReport,'quiet'))
+    if(code)main.append(localButton('项目长期记忆',()=>bookEditor(space),'quiet'),localButton('工程统计',projectReport,'quiet'))
     main.append(localButton(code?'转到通用协作':'返回工程',()=>{
       if(code)normalProjects.add(space.id);else normalProjects.delete(space.id)
       navigate(null)
@@ -88,7 +88,7 @@ async function inspectCode(state,box){
   box.textContent='正在读取工程目录…'
   const info=await api('code/inspect',{project:space.id})
   if(!box.isConnected)return
-  Object.assign(state,{loaded:true,list:info.files,limited:info.limited,recent:info.recent})
+  Object.assign(state,{loaded:true,list:info.files,limited:info.limited,recent:info.recent,journal:info.journal})
   box.replaceChildren()
   const r=info.recent
   if(r){
@@ -133,15 +133,21 @@ function codeOptions(state){
   state.total=Math.min(ceiling,state.total)
   const count=choices(Array.from({length:ceiling},(_,i)=>[String(i+1),'最多 '+(i+1)+' 次']),String(state.total),'工程调用上限')
   count.onchange=()=>state.total=Number(count.value)
-  bar.append(primary,backup,count,rowCheck('每轮暂停',state.staged,v=>state.staged=v))
-  root.append(bar,localButton('项目背景与交接记录 · '+state.background.length+' 字',()=>{
+  bar.append(primary,profileInput(state.primary,state.profiles),backup,count,rowCheck('每轮暂停',state.staged,v=>state.staged=v))
+  root.append(bar)
+  if(state.backup){
+    const backupBar=profileInput(state.backup,state.profiles,'替补')
+    backupBar.prepend(el('small','hint','替补型号'));root.append(backupBar)
+  }
+  validationOptions(state,root)
+  $('#planSummary').textContent='先在独立 Git 快照中修改，查看差异后写入'
+}
+function editBackground(state){
     modal('本次共享的项目背景')
     const area=el('textarea','reply');area.rows=10;area.maxLength=4000;area.value=state.background
     panel.append(el('p','hint','仅用于本次工程任务和你授权的接手模型。'),area)
     if(space.memory)panel.append(localButton('填入项目记忆',()=>area.value=space.memory.slice(0,4000)))
     panel.append(localButton('保存到本次任务',()=>{state.background=area.value;dialog.close();codeOptions(state)},'primary'))
-  },'quiet'))
-  $('#planSummary').textContent='先在独立 Git 快照中修改，查看差异后写入'
 }
 function filePicker(state){
   modal('选择工程文件')
@@ -192,6 +198,7 @@ async function previewCode(){
   const s=stateForCode(),project=space.id
   if(s.recent&&['draft','applying','undoing'].includes(s.recent.state))return notify('请先打开上次任务，处理隔离中的修改')
   const obj={project,paths:[...s.files.keys()],write:[...s.files].filter(x=>x[1]).map(x=>x[0]),new:s.new,chain:[s.primary,s.backup].filter(Boolean),
+    profiles:structuredClone(s.profiles),explore:!!s.explore,verify:s.verify||'',repair:!!s.repair,recall:!!s.recall,
     total:s.total,staged:s.staged,background:s.background,goal:$('#goal').value,criteria:$('#accept').value}
   if(!obj.goal.trim())return notify('请填写工程目标')
   if(!s.loaded)return notify('请等待目录加载完成')
@@ -199,12 +206,18 @@ async function previewCode(){
   const data=await api('code/preview',obj)
   if(scopeId()!==project)return
   modal('确认工程任务');dialog.classList.add('wide')
-  panel.append(el('h3','',obj.chain.map(shortModel).join(' → ')+' · 最多 '+obj.total+' 次调用'),
+  panel.append(el('h3','',obj.chain.map(k=>profileName(k,obj.profiles)).join(' → ')+' · 最多 '+obj.total+' 次调用'),
     el('p','hint','所有选中文件、项目背景和后续修改都可发送给以上渠道。额度不足时按顺序接续，失败也计入上限。只在你确认差异后写回原目录。'))
   if(obj.chain.includes('deepseek'))panel.append(el('p','thread-note','DeepSeek 按量付费 · 本次 ¥'+data.policy.taskCny+' / 每日 ¥'+data.policy.dayCny))
+  if(obj.recall)panel.append(detailsText('本次引用的长期记忆',data.recall||'暂无可引用的记忆'))
+  if(obj.explore)panel.append(el('p','thread-note','授权模型查看以下 '+data.paths.length+' 份文件的路径及内容，首轮只发送选中片段与目录。另跳过 '+data.skipped+' 份。请核对敏感信息。'),
+    detailsText('核对完整授权范围',data.paths.join('\n')))
+  if(obj.verify)panel.append(el('p','thread-note','授权隔离运行 '+verifyCommands[obj.verify]+'。交付时自动执行，模型中途最多请求两次。'+
+    (obj.repair?'交付验证失败会将末尾最多 1,200 字日志发给授权渠道，使用剩余预算修复一次。':'仅退出状态回传模型。')))
   for(const f of data.parts)panel.append(el('p','fileSummary',(obj.write.includes(f.name)?'可写　':'只读　')+f.name+' · '+f.sent+' / '+f.original+' 字'))
   panel.append(detailsText('查看首轮完整输入',data.prompt),localButton('确认并执行',async()=>{
     const r=await api('code/start',{...obj,digest:data.digest})
+    if(space?.id===project)Object.assign(space,{profiles:r.profiles,primary:r.dev.active})
     if(scopeId()===project){$('#goal').value='';$('#accept').value='';await flushDraft();codeState.delete(project);navigate(r)}
     await refresh()
   },'primary runCode'))
@@ -225,6 +238,8 @@ function showSession(r,view){
     },'quiet'))
   }
   if(d.changed.length)bar.append(localButton('查看差异 · '+d.changed.length,()=>showDiff(r),'outline showDiff'))
+  if(!active&&['draft','applied'].includes(d.state))bar.append(localButton('隔离终端',()=>runTerminal(r),'outline terminal'))
+  if(!active&&d.summary)bar.append(localButton('提取到记忆',()=>bookEditor(space,null,r),'quiet'))
   if(!active&&!['draft','applying','undoing'].includes(d.state))bar.append(localButton('下一项任务',()=>{normalProjects.delete(space.id);navigate(null)},'primary'))
   view.append(bar,el('h2','devTitle',r.goal))
   if(r.criteria)view.append(el('p','hint','验收条件 · '+r.criteria))
@@ -232,8 +247,12 @@ function showSession(r,view){
   if(d.summary)view.append(el('h3','','执行摘要'),markdown(d.summary))
   if(d.next)view.append(el('p','hint','下一步 · '+d.next))
   const files=el('section','codeNotice')
-  files.append(el('b','','共享文件与本机检查'),el('p','hint','仅检查路径、文本和支持的语法。没有运行项目测试或构建命令。'))
-  for(const n of d.paths){
+  files.append(el('b','','共享文件与本机检查'),el('p','hint','型号设置 · '+profileName(d.active,r.profiles)))
+  const latest=d.runs?.filter(t=>t.head===d.head).at(-1)
+  files.append(el('p',latest?.status==='命令成功'?'ok':'hint',latest?latest.status+' · '+latest.command:'此版本尚未运行验证命令，以下仅为静态检查。'))
+  if(latest)files.append(detailsText('查看验证输出',latest.output||'无文本输出'))
+  if(d.explore)files.append(detailsText('工程探索范围 · '+d.paths.length+' 份',d.paths.join('\n')))
+  for(const n of d.pins||d.paths){
     const line=el('div','row fileSummary')
     line.append(el('small','',d.write.includes(n)?'可写':'只读'),el('span','',n),el('div','spacer'))
     const match=d.checks.find(t=>t.startsWith(n+' · '))
@@ -281,38 +300,45 @@ function codeStep(key){
   const r=current,s=r.steps[key]
   modal(s.title+' · '+shortModel(s.provider||r.dev.active));dialog.classList.add('wide')
   panel.append(badge(s.status),el('p','',s.output||s.error||'处理中'))
+  if(s.provider)panel.append(el('p','hint','本轮设置 · '+profileName(s.provider,{[s.provider]:s.profile})))
   if(s.commit)panel.append(localButton('查看此轮累计差异',()=>showDiff(r,key)))
   if(s.inputCopy)panel.append(detailsText('本轮完整输入',s.inputCopy))
 }
 async function codeAction(r,action,data={}){
   const next=await api('code/'+r.id+'/'+action,{head:r.dev.head,...data})
+  if(action==='continue'&&space?.id===r.project)Object.assign(space,{profiles:next.profiles,primary:next.dev.active})
   if(current?.id===r.id)navigate(next)
   await refresh()
 }
 function continueCode(r){
   modal('接续工程任务')
   const d=r.dev,route=r.routing
+  const profiles=structuredClone(r.profiles||{}),options=el('div')
   const select=codeChoice(d.active,['codex','agy','deepseek'],'接手模型'),note=el('textarea','reply')
   note.rows=4;note.maxLength=600;note.placeholder='补充要求或纠正方向（可选）'
   let staged=d.staged,backup=d.chain.length>1
   panel.append(el('p','hint','沿用剩余 '+(route.total-route.attempts.length)+' 次调用。接手模型可读取本次授权范围内的最新版本与进度。'),
-    select,el('p','',d.summary||r.goal),el('p','hint','下一步 · '+d.next),
+    select,options,el('p','',d.summary||r.goal),el('p','hint','下一步 · '+d.next),
     detailsText('核对交接内容与文件范围',[r.goal,r.criteria,d.background,...(r.steering||[]),...d.paths.map(n=>(d.write.includes(n)?'可写 ':'只读 ')+n),...d.checks].filter(Boolean).join('\n')),
     note,rowCheck('本轮后暂停',staged,v=>staged=v))
   if(d.chain.length>1)panel.append(rowCheck('额度不足时仍允许交接给原授权渠道 '+d.chain.map(shortModel).join('、'),backup,v=>backup=v))
+  if(d.recall)panel.append(detailsText('本次继续引用的项目记忆',d.recall))
+  if(d.verify)panel.append(el('p','hint','继续授权隔离验证 · '+verifyCommands[d.verify]+(d.repair&&!d.repaired?' · 允许分享失败日志并修复一次':'')))
+  if(d.repairLog)panel.append(detailsText('接手续跑会发送的验证日志',d.repairLog))
   const msg=el('p','thread-note')
   function info(){
     msg.textContent='本次指定 '+shortModel(select.value)+(d.chain.includes(select.value)?'':'，将新增本次文件与进度的发送授权')+
       (select.value==='deepseek'||(backup&&d.chain.includes('deepseek'))?'。DeepSeek 按量付费，本次任务上限 ¥'+route.taskCny:'')
   }
-  select.onchange=info;info()
+  function refreshProfiles(){options.replaceChildren(profileInput(select.value,profiles,'接手'));info()}
+  select.onchange=refreshProfiles;refreshProfiles()
   const preview=el('div','handoffPreview')
   note.oninput=()=>preview.replaceChildren()
   panel.append(msg,localButton('预览接手模型的完整输入',async()=>{
     const value=note.value
     const data=await api('code/'+r.id+'/handoff',{head:d.head,note:value})
     if(note.value===value)preview.replaceChildren(el('pre','codePreview',data.prompt))
-  },'previewCode'),preview,localButton('确认接续',()=>codeAction(r,'continue',{provider:select.value,note:note.value,staged,backup,add:true}),'primary continueCode'))
+  },'previewCode'),preview,localButton('确认接续',()=>codeAction(r,'continue',{provider:select.value,profiles,note:note.value,staged,backup,add:true}),'primary continueCode'))
 }
 async function showDiff(r,key){
   const data=await api('code/'+r.id+'/diff',{key})

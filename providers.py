@@ -10,6 +10,8 @@ import tempfile
 import threading
 import time
 import re
+import functools
+import tomllib
 import credentials
 import agy_usage
 from pathlib import Path
@@ -50,12 +52,17 @@ def secret():
     return _key or os.getenv("DEEPSEEK_API_KEY")
 
 
-def deepseek(prompt, usage=None):
+def deepseek(prompt, usage=None, profile=None):
     token = secret()
     if not token:
         raise ValueError("请先在模型接入中填写 DeepSeek API 密钥")
-    body = dict(model="deepseek-flash", messages=[dict(role="user", content=prompt)],
+    profile=profile or {}
+    body = dict(model=profile.get("model","deepseek-flash"), messages=[dict(role="user", content=prompt)],
                 max_tokens=8192, stream=False)
+    if profile.get("effort"):
+        enabled=profile["effort"]!="none"
+        body["thinking"]={"type":"enabled" if enabled else "disabled"}
+        if enabled:body["reasoning_effort"]=profile["effort"]
     req = urllib.request.Request("https://api.deepseek.com/chat/completions",
                                 data=json.dumps(body).encode("utf-8"),
                                 headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
@@ -146,6 +153,57 @@ def refresh_google():
     return info
 
 
+@functools.lru_cache(maxsize=3)
+def codex_choices(folder,stamp):
+    choices={}
+    try:
+        for row in json.loads((folder/"models_cache.json").read_text(encoding="utf8"))["models"]:
+            slug=row.get("slug","")
+            if row.get("visibility")!="list" or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,100}",slug):continue
+            choices[slug]=[r["effort"] for r in row.get("supported_reasoning_levels",[])
+                           if r.get("effort") in ("minimal","low","medium","high","xhigh","max","ultra")]
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):pass
+    return choices
+
+
+def model_options():
+    folder=Path(os.environ.get("CODEX_HOME",Path.home()/".codex"))
+    try:codex=codex_choices(folder,(folder/"models_cache.json").stat().st_mtime_ns)
+    except OSError:codex={}
+    ids=google_info().get("ids",[])
+    result=dict(codex=codex,deepseek={m:["none","low","high","max"] for m in ("deepseek-flash","deepseek-v4-pro")})
+    for k,prefix in (("agy","gemini-"),("claude","claude-")):
+        result[k]={s:[] for s in ids if s.startswith(prefix) and re.fullmatch(r"[\w.-]+",s)}
+    return result
+
+
+def local_default():
+    try:
+        folder=Path(os.environ.get("CODEX_HOME",Path.home()/".codex"))
+        settings=tomllib.loads((folder/"config.toml").read_text(encoding="utf8"))
+        m=settings.get("model")
+        e=settings.get("model_reasoning_effort","")
+        options=model_options()["codex"]
+        if m in options:return dict(model=m,effort=e if e in options[m] else "")
+    except (OSError,ValueError,TypeError):pass
+    return {}
+
+
+def profiles(value):
+    if not isinstance(value,dict):raise ValueError("请核对型号设置")
+    if not value:return {}
+    options=model_options()
+    result={}
+    for k,row in value.items():
+        if k not in options or not isinstance(row,dict):raise ValueError("渠道设置错误")
+        m,e=row.get("model",""),row.get("effort","")
+        if not m and not e:continue
+        if not isinstance(m,str) or m not in options[k] or e not in ["",*options[k][m]]:
+            raise ValueError("型号或思考强度不可用，请刷新列表并重新选择")
+        result[k]=dict(model=m,effort=e)
+    return result
+
+
 def catalog():
     info = google_info()
     ids = info.get("ids", [])
@@ -155,9 +213,9 @@ def catalog():
     location = "已用 Windows 加密保存" if _saved else "当前会话" if _key else "环境变量" if os.getenv("DEEPSEEK_API_KEY") else "尚未配置"
     return {
         "codex": dict(name="Codex", ready=bool(shutil.which("codex")),
-                      note="使用本机 ChatGPT 订阅与 Codex 默认模型。"),
+                      note="使用本机 ChatGPT 登录。可指定型号或沿用本机的型号与强度。"),
         "deepseek": dict(name="DeepSeek API", ready=bool(_key or os.getenv("DEEPSEEK_API_KEY")), saved=_saved,
-                         note=f"直连官方 deepseek-flash，按实际用量付费。密钥状态 · {location}。"),
+                         note=f"直连官方 API，默认 Flash，可选 Pro，按实际用量付费。密钥状态 · {location}。"),
         "agy": dict(name="Gemini", ready=bool(agy_path() and gemini), model=gemini,
                     note=gemini or "请刷新反重力模型列表。"),
         "claude": dict(name="Claude", ready=bool(agy_path() and claude), model=claude,
@@ -183,7 +241,8 @@ def invoke(role, prompt, stop):
         if stop.is_set():
             return ""
         if role["provider"] == "deepseek":
-            return deepseek(prompt, role.get("_usage")) if "_usage" in role else deepseek(prompt)
+            if not role.get("profile") and "_usage" not in role:return deepseek(prompt)
+            return deepseek(prompt,role.get("_usage"),role.get("profile"))
         with tempfile.TemporaryDirectory(prefix="confluence-") as work:
             return run_cli(role, prompt, stop, work)
     finally:
@@ -217,8 +276,13 @@ def run_cli(role, prompt, stop, work):
     result = Path(work) / "answer.txt"
     args = [exe, "exec", "--json", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",
             "--sandbox", "read-only", "--color", "never", "-o", "answer.txt", "-"]
+    profile=role.get("profile") or {}
+    if provider=="codex" and profile.get("model"):
+        flags=["--model",profile["model"]]
+        if profile.get("effort"):flags+=["-c","model_reasoning_effort="+json.dumps(profile["effort"])]
+        args[2:2]=flags
     if provider in ("agy", "claude"):
-        model = catalog()[provider].get("model")
+        model = profile.get("model") or catalog()[provider].get("model")
         if not model:
             raise ValueError("反重力当前不提供该模型")
         if os.name == "nt" and (not exe.lower().endswith(".exe") or

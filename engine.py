@@ -158,10 +158,13 @@ class Engine:
         try:
             if stop.is_set():
                 return
+            record=self.get(rid)
+            profile=record.get("profiles",{}).get(role["provider"],{})
             if role["provider"] == "deepseek":
-                route=limits or self.get(rid).get("routing",{})
+                route=dict(limits or record.get("routing",{}))
+                usage["billingModel"]=route["billingModel"]=profile.get("model","deepseek-flash")
                 entry=self.ledger.reserve(rid,route,prompt)
-            role=dict(role,_usage=usage)
+            role=dict(role,_usage=usage,profile=profile)
             result = self.invoke(role, prompt, stop).strip()
             if not result:
                 raise ValueError("模型返回空内容，请检查接入配置。")

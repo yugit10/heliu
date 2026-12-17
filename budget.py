@@ -6,15 +6,21 @@ from contextlib import closing
 MAX_OUTPUT = 8192
 
 
-def reserve_amount(prompt):
-    return (len(prompt.encode()) + 512) * 2 + MAX_OUTPUT * 8
+def rates(model):
+    return (9,0.30,27) if model=="deepseek-v4-pro" else (2,0.04,8)
+
+
+def reserve_amount(prompt,model=None):
+    miss,_,out=rates(model)
+    return (len(prompt.encode()) + 512) * miss + MAX_OUTPUT * out
 
 
 def estimate(usage):
     if not usage or not all(k in usage for k in ("prompt_tokens","completion_tokens")):
         return None
     cached = usage.get("prompt_cache_hit_tokens", 0)
-    return round((usage["prompt_tokens"] - cached)*2 + cached*0.04 + usage["completion_tokens"]*8)
+    miss,hit,out=rates(usage.get("billingModel"))
+    return round((usage["prompt_tokens"] - cached)*miss + cached*hit + usage["completion_tokens"]*out)
 
 
 class Ledger:
@@ -29,7 +35,7 @@ class Ledger:
             return db.execute("SELECT coalesce(sum(amount),0) FROM costs WHERE date(stamp,'unixepoch','localtime')=date('now','localtime')").fetchone()[0]
 
     def reserve(self, run, route, prompt):
-        amount = reserve_amount(prompt)
+        amount = reserve_amount(prompt,route.get("billingModel"))
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             task = db.execute("SELECT coalesce(sum(amount),0) FROM costs WHERE run=?", (run,)).fetchone()[0]

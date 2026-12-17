@@ -131,7 +131,7 @@ def create_app(db_path=None, invoke=providers.invoke):
                 pass
         settings = read_settings()
         return jsonify(roles=ROLES, team=team, providers=providers.catalog(), steps=new_steps(), example=example(),
-                       settings=settings, google=providers.google_info())
+                       settings=settings, google=providers.google_info(),models=providers.model_options(),codexDefault=providers.local_default())
 
     def read_settings():
         settings = routing.policy({})
@@ -161,7 +161,7 @@ def create_app(db_path=None, invoke=providers.invoke):
 
     @app.post("/api/google")
     def google():
-        return jsonify(google=providers.refresh_google(), providers=providers.catalog())
+        return jsonify(google=providers.refresh_google(), providers=providers.catalog(),models=providers.model_options())
 
     @app.post("/api/team")
     def team():
@@ -213,6 +213,7 @@ def create_app(db_path=None, invoke=providers.invoke):
         goal = field(obj.get("goal"), 12000)
         roles = validate_roles(obj.get("roles"))
         snapshot=spaces.snapshot(obj,defer=True)
+        snapshot["profiles"]=providers.profiles(obj.get("profiles",{}))
         if obj.get("accept"):
             snapshot["criteria"]=field(obj["accept"],800)
         snapshot.update(compactInput=obj.get("compactInput") is True,staged=obj.get("staged") is True)

@@ -22,6 +22,10 @@ def run():
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
         import os
         os.environ['APPDATA']=folder
+        os.environ['CODEX_HOME']=folder
+        from test_engineering import mock_index
+        providers.model_options=lambda:dict(codex={"gpt-demo":["medium","high"]},
+            agy={"gemini-demo-medium":[],"gemini-demo-high":[]},deepseek={},claude={})
         providers.catalog=lambda:{k:dict(name="Claude" if k=="claude" else k,ready=k!="claude",note="offline") for k in ("codex","deepseek","agy","claude")}
         import time
         shared=[dict(label="每周",left=64,shared=True),dict(label="5 小时",left=23,shared=True)]
@@ -233,6 +237,15 @@ def run():
         project.mkdir()
         file=project/"main.py"
         file.write_text("v = 1")
+        mock_index(Path(folder),project)
+        page.click('[data-act=importCodex]')
+        page.locator('.importList input').check()
+        page.click('.extractSessions')
+        expect(page.get_by_label('长期记忆 · 目标')).to_have_value('完善单元测试')
+        page.get_by_label('长期记忆 · 决策').fill("保留变量类型")
+        page.screenshot(path='.local/import-offline.png')
+        page.click('.saveBook')
+        expect(page.locator('#page')).to_have_text('本地工程')
         page.click('[data-act=folder]')
         page.fill('#folderPath',str(project))
         page.get_by_text("打开工程",exact=True).click()
@@ -243,17 +256,33 @@ def run():
         page.get_by_text('可写',exact=True).click()
         page.get_by_text('完成选择',exact=True).click()
         page.get_by_text('每轮暂停',exact=True).click()
+        page.get_by_label('Codex 型号',exact=True).select_option('gpt-demo')
+        page.get_by_label('Codex 思考强度',exact=True).select_option('high')
+        page.get_by_text('引用项目记忆',exact=True).click()
+        page.get_by_text('按需探索工程',exact=True).click()
+        page.get_by_label('隔离验证',exact=True).select_option('compile')
         page.screenshot(path='.local/code-compose.png')
         page.click('#start')
+        expect(page.locator('#panel')).to_contain_text('保留变量类型')
+        expect(page.locator('#panel')).to_contain_text('gpt-demo · high')
         page.click('.runCode')
         page.wait_for_selector('.resumeCode',timeout=15000)
         page.click('.resumeCode')
         page.get_by_label('接手模型').select_option('agy')
+        page.get_by_label('接手Gemini 型号').select_option('gemini-demo')
+        page.get_by_label('接手Gemini 思考强度').select_option('gemini-demo-high')
         page.click('.previewCode')
         expect(page.locator('.handoffPreview')).to_contain_text('v = 2')
         page.click('.continueCode')
         page.wait_for_selector('#codeView .badge.done',timeout=15000)
         expect(page.locator('#codeView')).to_contain_text('复核完成')
+        expect(page.locator('#codeView')).to_contain_text('gemini-demo-high')
+        expect(page.locator('#codeView')).to_contain_text('命令成功')
+        page.click('.terminal')
+        page.get_by_label('隔离命令').fill('python main.py')
+        page.click('.runTerminal')
+        expect(page.locator('#panel')).to_contain_text('python main.py')
+        page.keyboard.press('Escape')
         assert file.read_text()=='v = 1'
         page.screenshot(path='.local/code-session.png')
         page.click('.showDiff')

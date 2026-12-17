@@ -91,6 +91,59 @@ class Engineering(unittest.TestCase):
         self.assertEqual(self.file.read_bytes(),original)
         self.assertEqual((self.root/".git"/"index").read_bytes(),index)
 
+    def test_book_explore_and_model_switch(self):
+        self.post("book",project=self.pid,book={"决策":"保留时间戳"})
+        (self.root/"helper.py").write_text("helper = True")
+        (self.root/"secret.py").write_text("private = True")
+        self.next=lambda k:json.dumps(dict(summary="读取依赖",next="更新变量",done=False,
+            read=dict(path="helper.py",line=1),edits=[])) if k=="codex" else reply()
+        models=dict(codex={"mock-code":["high"]},agy={"gemini-test-low":[]})
+        with patch("providers.model_options",return_value=models):
+            self.start(staged=True,explore=True,recall=True,profiles=dict(codex=dict(model="mock-code",effort="high")))
+            r=self.wait()
+            self.assertIn("保留时间戳",self.calls[0][1])
+            self.assertNotIn("helper = True",self.calls[0][1])
+            self.assertNotIn("secret.py",r["dev"]["paths"])
+            self.act(r,"continue",provider="agy",profiles=dict(agy=dict(model="gemini-test-low")))
+            r=self.wait()
+        self.assertIn("helper = True",self.calls[1][1])
+        self.assertEqual(r["steps"]["turn1"]["profile"]["effort"],"high")
+        self.assertEqual(r["steps"]["turn2"]["profile"]["model"],"gemini-test-low")
+        self.act(r,"apply")
+        preview=self.post("preview",recall=True,**self.obj)
+        self.assertIn("调整取值 2",preview["recall"])
+        self.assertNotIn("保留时间戳",self.post("preview",**self.obj)["prompt"])
+        self.act(r,"undo")
+        self.assertNotIn("调整取值 2",self.post("preview",recall=True,**self.obj)["recall"])
+
+    def test_only_one_repair_in_budget(self):
+        self.next=lambda k:reply(str(len(self.calls)),str(len(self.calls)+1),done=True)
+        fake=dict(code=1,command="python -m unittest discover -v",status="退出码 1",output="unexpected value",seconds=1)
+        with patch("isolated.run",side_effect=lambda files,cmd:dict(fake)) as runner:
+            self.start(verify="unit",repair=True)
+            r=self.wait()
+            self.assertEqual(r["status"],"stopped")
+            self.assertEqual(runner.call_count,2)
+            self.assertEqual(len(self.calls),2)
+            self.assertIn("unexpected value",self.calls[-1][1])
+            self.assertNotIn("repairLog",r["dev"])
+
+    def test_verify_permission_and_failure(self):
+        self.post("preview",True,verify="python script.py",**self.obj)
+        fake=dict(code=1,command="python -m unittest discover -v",status="退出码 1",output="private output",seconds=1)
+        with patch("isolated.run",side_effect=lambda files,cmd:dict(fake)) as runner:
+            self.start(verify="unit")
+            r=self.wait()
+            self.assertEqual(r["status"],"stopped")
+            self.assertIn(b"v = 2",runner.call_args.args[0]["main.py"])
+            handoff=self.act(r,"handoff")["prompt"]
+            self.assertIn("退出码 1",handoff)
+            self.assertNotIn("private output",handoff)
+            self.assertEqual(self.file.read_bytes(),self.original)
+            self.act(r,"verify",command="python main.py")
+            self.assertEqual(len(self.wait()["dev"]["runs"]),2)
+            self.assertEqual(len(self.calls),1)
+
     def test_manual_switch_pause_and_restart(self):
         self.next=lambda k:reply(done=False) if k=="codex" else reply("2","4")
         self.start(staged=True)
