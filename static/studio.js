@@ -71,12 +71,12 @@ function inspector(){
   const daily=p?.dayCny??config.settings.dayCny
   budget.append(meter('今日 DS',spent,daily,yuan(spent)+' / ¥'+daily,spent>=daily))
   budget.append(el('small','','含未结算预留 · 全工作区'))
-  for(const id of ['codex','agy']){
+  for(const id of ['codex','agy','claude']){
     const q=quotas[id]
     if(!q?.windows?.length)continue
-    const w=q.windows.reduce((a,b)=>a.left<b.left?a:b)
+    const w=q.windows.reduce((a,b)=>a.left<=b.left?a:b)
     const low=w.left<config.settings.low
-    const entry=meter(provider(id)+' · '+w.label,w.left,100,(low?'偏低 · ':'')+w.left+'%',low)
+    const entry=meter(quotaName(id,w)+' · '+w.label,w.left,100,(low?'偏低 · ':'')+w.left+'%',low)
     if(w.reset)entry.append(el('small','',new Date(w.reset*1000).toLocaleString()+' 重置'))
     budget.append(entry)
   }

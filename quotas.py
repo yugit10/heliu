@@ -38,7 +38,7 @@ def codex():
         timer = threading.Timer(26, proc.stdin.close)
         timer.start()
         try:
-            request(dict(id=1, method="initialize", params=dict(clientInfo=dict(name="heliu", version="2.0.0"))))
+            request(dict(id=1, method="initialize", params=dict(clientInfo=dict(name="heliu", version="2.0.1"))))
             request(dict(method="initialized"))
             result = request(dict(id=2, method="account/rateLimits/read", params={}))
             record = result["rateLimits"]
@@ -87,25 +87,31 @@ def google():
         return dict(error="未安装反重力 CLI")
     raw = subprocess.run([exe,"usage","--json"],capture_output=True,encoding="utf8",errors="replace",
                          timeout=30,check=True,env=providers.cli_env(),cwd=providers.DATA,creationflags=providers.HIDDEN)
+    return google_windows(json.loads(raw.stdout)["response"])
+
+
+def google_windows(message):
     windows, extra = [], []
-    for line in json.loads(raw.stdout)["response"].splitlines():
-        match = re.search(r"(\d+(?:\.\d+)?)%", line)
-        if not match or "remaining" not in line.lower():
+    for line in message.splitlines():
+        match = re.search(r"(?<![-\d.])(\d+(?:\.\d+)?)\s*%", line)
+        if not match or float(match[1])>100 or "remaining" not in line.lower():
             continue
-        label = "每周" if "weekly" in line.lower() else "5 小时" if "5" in line[:match.start()] else "当前"
+        prefix=line[:match.start()].lower()
+        label = "每周" if "weekly" in prefix else "5 小时" if re.search(r"\b(?:five|5)[ -]*(?:hours?|hrs?|h)\b",prefix) else "当前"
         reset = None
         try:
             reset = datetime.fromisoformat(line.split("\t")[-1].strip()).timestamp()
         except ValueError:
             pass
         item = dict(label=label, left=float(match[1]), reset=reset)
-        if "gemini" in line.lower():
+        if "gemini" in prefix:
             windows.append(item)
-        if "claude" in line.lower():
+        if "claude" in prefix:
+            item=dict(item,shared="gpt" in prefix)
             extra.append(item)
-    if not windows:
+    if not windows and not extra:
         raise RuntimeError
-    return dict(windows=windows, claude=extra, available=all(w["left"]>0 for w in windows))
+    return dict(windows=windows, claude=extra, available=all(w["left"]>0 for w in windows) if windows else None)
 
 
 class Quotas:
@@ -165,17 +171,22 @@ class QuotaHistory:
         if provider not in ("codex","agy") or item.get("error") or not item.get("checked"):
             return
         values={}
-        for window in item.get("windows",[]):
-            label,left=window["label"],window["left"]
-            if type(left) in (float,int) and 0<=left<=100:
-                values[label]=min(values.get(label,100),left)
+        groups={provider:item.get("windows",[])}
+        if provider=="agy":groups["claude"]=item.get("claude",[])
+        for group,windows in groups.items():
+            for window in windows:
+                label,left=window["label"],window["left"]
+                if group=="claude" and window.get("shared"):label="Claude/GPT · "+label
+                key=(group,label)
+                if type(left) in (float,int) and 0<=left<=100:
+                    values[key]=min(values.get(key,100),left)
         if not values:return
         with closing(sqlite3.connect(self.path)) as db,db:
             db.execute("DELETE FROM quota_history WHERE day < date('now','localtime','-6 days')")
             db.executemany("""INSERT INTO quota_history VALUES(date(?,'unixepoch','localtime'),?,?,?,?)
                 ON CONFLICT(day,provider,label) DO UPDATE SET checked=excluded.checked,
                 remaining=excluded.remaining WHERE excluded.checked>quota_history.checked""",
-                [(item["checked"],provider,k,item["checked"],v) for k,v in values.items()])
+                [(item["checked"],group,k,item["checked"],v) for (group,k),v in values.items()])
 
     def week(self):
         with closing(sqlite3.connect(self.path)) as db:

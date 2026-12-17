@@ -99,8 +99,11 @@ function learningExplanation(p){
   details.append(el('p','hint','仅看当前工作区同类任务，每类步骤至少 5 次明确结果，评分至少 3 条才使用。额度限制始终优先。'))
   panel.append(details)
 }
+function quotaName(id,w){
+  return id==='claude'&&w?.shared?'Claude/GPT':provider(id)
+}
 function drawQuotaBars(){
-  for(const id of ['codex','agy']){
+  for(const id of ['codex','agy','claude']){
     const data=quotas[id],target=$('#q-'+id),card=target.parentElement
     let bar=card.querySelector('progress')
     if(!bar){
@@ -111,14 +114,18 @@ function drawQuotaBars(){
     const valid=!!w&&!data?.error
     bar.hidden=!valid
     card.classList.toggle('low',false)
-    card.title=target.title
+    card.querySelector('b').textContent=quotaName(id,w)
+    target.title=data?.checked?'更新于 '+new Date(data.checked*1000).toLocaleTimeString():''
+    target.textContent=!data?'查询中':data.error?'查询失败':'未返回'
+    target.className=data?.error||data?.available===false?'warn':''
+    card.title=data?.error||target.title
     if(!valid)continue
     const value=w.left
     target.textContent=w.label+'余 '+w.left+'%'
     const label=w.label+'剩余 '+value+'%'
-    card.title=data.windows.map(x=>x.label+'剩余 '+x.left+'%').join(' · ')+'　'+target.title
+    card.title=data.windows.map(x=>(x.shared?'Claude/GPT 共享 · ':'')+x.label+'剩余 '+x.left+'%').join(' · ')+'　'+target.title
     bar.value=value
-    bar.setAttribute('aria-label',provider(id)+' '+label)
+    bar.setAttribute('aria-label',quotaName(id,w)+' '+label)
     card.classList.toggle('low',value<config.settings.low||data.available===false||value===0)
   }
 }
@@ -131,7 +138,7 @@ function trends(trend,daily,windows,initial){
     dates.push([d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'))
   }
   function draw(id,keep=false){
-    const subscription=id==='codex'||id==='agy',cost=id==='deepseek'
+    const subscription=['codex','agy','claude'].includes(id),cost=id==='deepseek'
     for(const tab of tabs.children)tab.setAttribute('aria-pressed',String(tab.dataset.metric===id))
     const labels=[...new Set(windows.filter(x=>x.provider===id).map(x=>x.label))]
     if(!keep)selector.replaceChildren(...labels.map(k=>new Option(k,k)))
@@ -159,7 +166,7 @@ function trends(trend,daily,windows,initial){
       '本机账户 · '+(selector.value||'暂无数据')+'。每天最后一次成功查询的剩余比例，含其他应用用量。重置后可能回升，横线表示没有记录。':
       cost?'当前工作区 · DeepSeek 每日估算费用（元），不含未结算预留。':'当前工作区 · 每天发起的调用次数，包含失败和重试。'
   }
-  for(const [id,name] of [['calls','调用次数'],['deepseek','DS 费用'],['codex','Codex 剩余'],['agy','Gemini 剩余']]){
+  for(const [id,name] of [['calls','调用次数'],['deepseek','DS 费用'],['codex','Codex 剩余'],['agy','Gemini 剩余'],['claude','Claude 剩余']]){
     const tab=localButton(name,()=>draw(id),'quiet')
     tab.dataset.metric=id;tabs.append(tab)
   }

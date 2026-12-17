@@ -22,11 +22,16 @@ def run():
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
         import os
         os.environ['APPDATA']=folder
-        providers.catalog=lambda:{k:dict(name=k,ready=True,note="offline") for k in ("codex","deepseek","agy","claude")}
+        providers.catalog=lambda:{k:dict(name="Claude" if k=="claude" else k,ready=k!="claude",note="offline") for k in ("codex","deepseek","agy","claude")}
         import time
+        shared=[dict(label="每周",left=64,shared=True),dict(label="5 小时",left=23,shared=True)]
+        queried=[]
         def get_quota(self,name):
+            queried.append(name)
             if name=="deepseek":
                 return dict(balances=[dict(currency="CNY",total_balance="10.00",topped_up_balance="10.00",granted_balance="0")],checked=time.time())
+            if name=="agy":
+                return dict(windows=[dict(label="每周",left=79)],claude=shared,checked=time.time())
             return dict(windows=[dict(label="5 小时",left=80),dict(label="每周",left=15)],checked=time.time())
         quotas.Quotas.read=get_quota
         server=make_server('127.0.0.1',0,app.create_app(Path(folder)/'test.db',mock_inference),threaded=True)
@@ -42,13 +47,32 @@ def run():
         expect(page.locator('#workflow .board')).to_be_hidden()
         page.click('header [data-act=inspector]')
         page.wait_for_selector('#inspector .feeditem')
-        expect(page.locator('.quotas progress:visible')).to_have_count(2)
+        expect(page.locator('.quotas progress:visible')).to_have_count(3)
         expect(page.locator('.quotas [data-id=codex] progress')).to_have_attribute('value','15')
         expect(page.locator('.quotas [data-id=deepseek]')).to_have_text('DeepSeek¥10.00')
         expect(page.locator('.quotas [data-id=deepseek] :is(small,progress)')).to_have_count(0)
         expect(page.locator('#inspector .costs')).to_contain_text('今日 DS')
+        expect(page.locator('#inspector .costs')).to_contain_text('Claude/GPT · 5 小时')
         page.click('#inspector [data-act=inspector]')
+        expect(page.locator('#q-claude')).to_have_text('5 小时余 23%')
+        expect(page.locator('#q-agy')).to_have_text('每周余 79%')
         page.screenshot(path='.local/topbar.png')
+        page.click('#q-claude')
+        expect(page.locator('#panel')).to_contain_text('每周剩余 64%')
+        expect(page.locator('#panel')).to_contain_text('未提供重置时间')
+        expect(page.locator('#panel')).to_contain_text('暂未提供 Claude')
+        page.get_by_text('查看近七天趋势',exact=True).click()
+        page.select_option('.weekly select','Claude/GPT · 5 小时')
+        expect(page.locator('.trend b').last).to_have_text('23%')
+        page.keyboard.press('Escape')
+        shared.clear()
+        page.click('#refreshQuota')
+        expect(page.locator('#q-claude')).to_have_text('未返回')
+        expect(page.locator('.quotas [data-id=claude] progress')).to_be_hidden()
+        shared.append(dict(label="每周",left=0,shared=True))
+        page.click('#refreshQuota')
+        expect(page.locator('#q-claude')).to_have_text('每周余 0%')
+        assert "claude" not in queried
         page.click('[data-act=trends]')
         page.click('[data-metric=codex]')
         page.select_option('.weekly select','每周')

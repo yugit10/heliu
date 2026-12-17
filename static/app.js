@@ -238,7 +238,7 @@ function settingsPage(id){
     if(key===id)link.setAttribute('aria-current','page')
     nav.append(link)
   }
-  nav.append(el('small','','合流　v2.0.0'))
+  nav.append(el('small','','合流　v2.0.1'))
   panel.append(el('h2','subtitle',pages[id][0]))
 }
 function privacy(){
@@ -617,14 +617,24 @@ async function loadQuota(id){
   pendingQueries.delete(id)
   nextQuota[id]=Date.now()
   quotas[id]=data
+  // One Antigravity query supplies both groups. Never poll Claude separately.
+  if(id==='agy'){
+    const windows=data.claude||[]
+    quotas.claude={checked:data.checked,error:data.error,windows,
+      available:windows.length?windows.every(w=>w.left>0):null}
+  }
   const times=Object.values(quotas).map(x=>x.checked).filter(Boolean)
   $('#q-time').textContent=times.length?new Date(Math.max(...times)*1000).toLocaleTimeString():''
   $('#q-time').title='最近一次查询 · 各渠道时间见详情'
-  target.textContent=data.error||(data.balances?data.balances.map(b=>money(b,b.total_balance)).join(' / '):data.windows.map(w=>w.label+'剩 '+w.left+'%').join(' · '))
-  target.className=data.error||data.available===false?'warn':''
-  if(id==='deepseek'){target.dataset.amount=data.balances?target.textContent:'';maskAmounts()}
-  target.title=data.checked?'更新于 '+new Date(data.checked*1000).toLocaleTimeString():''
+  if(id==='deepseek'){
+    target.textContent=data.error||data.balances.map(b=>money(b,b.total_balance)).join(' / ')
+    target.className=data.error||data.available===false?'warn':''
+    target.dataset.amount=data.balances?target.textContent:'';maskAmounts()
+    target.title=data.checked?'更新于 '+new Date(data.checked*1000).toLocaleTimeString():''
+  }
   drawQuotaBars()
+  const open=panel.querySelector('[data-quota-detail]')?.dataset.quotaDetail
+  if(dialog.open&&open&&(open===id||id==='agy'&&open==='claude'))renderQuotaDetail(open)
   if(!current)syncPlan();else inspector()
 }
 async function refreshQuotas(){
@@ -635,20 +645,34 @@ async function refreshQuotas(){
   finally{b.disabled=false}
 }
 function quotaDetail(id){
-  const data=quotas[id]
   if(id==='deepseek'&&!config.providers.deepseek.ready){models();return}
   modal(provider(id)+' · 账户额度')
-  if(!data){panel.append(el('p','hint','查询中，稍后再试。'));return}
-  if(data.error)panel.append(el('p','hint',data.error))
-  for(const w of [...(data.windows||[]),...(data.claude||[]).map(w=>({...w,label:'Claude · '+w.label}))]){
-    panel.append(el('b','',w.label+'剩余 '+w.left+'%'),el('p','hint',w.reset?'重置于 '+new Date(w.reset*1000).toLocaleString():'未提供重置时间'))
+  const body=el('div')
+  body.dataset.quotaDetail=id
+  panel.append(body)
+  renderQuotaDetail(id)
+  panel.append(localButton('查看近七天趋势',()=>stats('7',id)),button('模型与密钥','models','plug','outline'))
+}
+function renderQuotaDetail(id){
+  const data=quotas[id],body=panel.querySelector('[data-quota-detail]')
+  body.replaceChildren()
+  if(!data){body.append(el('p','hint','正在查询额度…'));return}
+  if(id==='claude'){
+    if(data.windows.some(w=>w.shared))body.append(el('p','thread-note','反重力中的 Claude 与 GPT 共用此额度，与 Codex 订阅分开统计。'))
+    const model=config.providers.claude
+    body.append(el('p','hint',!model?.ready?'反重力模型列表暂未提供 Claude，合流不会调用它。':
+      config.settings.limits.claude?'已检测到 Claude，仅在勾选重要审阅且额度允许时参与。':'已检测到 Claude，当前调用上限为 0。'))
+  }
+  if(data.error)body.append(el('p','hint',data.error))
+  else if(!data.balances&&!data.windows?.length)body.append(el('p','hint','本次查询未返回 '+provider(id)+' 额度。'))
+  for(const w of data.windows||[]){
+    body.append(el('b','',(w.shared?'Claude/GPT · ':'')+w.label+'剩余 '+w.left+'%'),el('p','hint',w.reset?'重置于 '+new Date(w.reset*1000).toLocaleString():'未提供重置时间'))
   }
   for(const b of data.balances||[]){
-    panel.append(el('b','','余额 '+money(b,b.total_balance)),el('p','hint','充值 '+money(b,b.topped_up_balance)+' · 赠送 '+money(b,b.granted_balance)))
+    body.append(el('b','','余额 '+money(b,b.total_balance)),el('p','hint','充值 '+money(b,b.topped_up_balance)+' · 赠送 '+money(b,b.granted_balance)))
   }
-  if(data.available===false)panel.append(el('p','error','当前额度不足，新任务暂时跳过此渠道。'))
-  if(data.checked)panel.append(el('p','hint','更新于 '+new Date(data.checked*1000).toLocaleString()+' · 执行中约 30 秒，空闲约 60 秒刷新'))
-  panel.append(localButton('查看近七天趋势',()=>stats('7',id)),button('模型与密钥','models','plug','outline'))
+  if(data.available===false)body.append(el('p','error','当前额度不足，新任务暂时跳过此渠道。'))
+  if(data.checked)body.append(el('p','hint','更新于 '+new Date(data.checked*1000).toLocaleString()+' · 执行中约 30 秒，空闲约 60 秒刷新'))
 }
 async function init(){
   config=await api('setup')
